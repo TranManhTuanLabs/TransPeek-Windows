@@ -283,6 +283,13 @@ Không mục nào phải đập đi xây lại. Bên mac kết luận giống h�
   ở mức **cụm** (cụm hiện tại → slide/dòng), driver timer ở mức **slide/dòng**; chưa
   driver nào theo dõi từng từ. Style 1 (RSVP), Style 2 (Basic Reading) và cửa sổ Nghỉ
   đã là 3 cách hiển thị cùng 1 vị trí đó — đúng pattern "3 chế độ, 1 vị trí".
+  **ĐÃ LÀM bước 1 (nhánh `feature/wordplayer-tokenize`, 29/11 — code local, chưa
+  đẩy, chờ Build map xanh):** `IWordPlayer` + `WordPlayer` mới (Core:
+  `IWordPlayer.cs`, `WordPlayer.cs`) — 1 con trỏ `CurrentWordIndex`, 2 driver
+  (timer + loa) qua 2 interface `IWordPlayerClock` / `IWordPlayerSpeaker`,
+  test `WordPlayerTests` bằng đồng hồ/loa giả (timer nhảy từng slide/dòng,
+  loa nhảy từng cụm, pause giữ đúng từ, seek, stale-ended bỏ qua, loa lỗi
+  rơi về timer). Chưa nối vào ViewModel (bước 2/3 mới nối).
 - **Lưu ý về "1 luồng audio liền mạch":** trên device (WinRT) giọng reader hiện là
   **1 utterance/cụm** (mỗi `SpeakAsync` là 1 lần tổng hợp + 1 stream MediaPlayer mới),
   không phải 1 stream liền cho cả bài — nhưng đó là cách duy nhất có vị trí trên
