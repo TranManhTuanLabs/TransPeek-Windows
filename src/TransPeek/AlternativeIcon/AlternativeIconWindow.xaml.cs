@@ -92,16 +92,14 @@ public sealed partial class AlternativeIconWindow : Window
     public void ShowAt(int x, int y)
     {
         // Sizes from the auto-show setting, applied on every show:
-        // window = setting, circle = setting − 2, bubble ~80% of the
-        // circle, A = half.
+        // window = setting, circle = setting − 2, A = half the circle
+        // (same formula as the main float icon).
         var windowPx = App.Settings.AutoShowFloatIconSize;
         var circlePx = windowPx - 2;
-        var bubbleSize = (int)Math.Round(circlePx * 0.8);
         var aSize = (int)Math.Round(circlePx * 0.5);
         IconBorder.Width = circlePx;
         IconBorder.Height = circlePx;
         IconBorder.CornerRadius = new CornerRadius(circlePx / 2.0);
-        BubbleMark.FontSize = bubbleSize;
         AMark.FontSize = aSize;
         var scale = WindowHelpers.DpiScale(this);
         var w = Math.Max(1, (int)Math.Round(windowPx * scale));

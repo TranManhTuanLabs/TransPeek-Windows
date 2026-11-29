@@ -107,7 +107,8 @@
                                 </ComboBox>
                                 <TextBlock Text="Reading Style" FontSize="14" FontWeight="SemiBold" />
                                 <ComboBox x:Name="ReadingStyleCombo" SelectionChanged="OnReadingStyleChanged" HorizontalAlignment="Stretch">
-                                    <ComboBoxItem Content="RSVP Focus" Tag="RsvpFocus" />
+                                    <ComboBoxItem Content="RSVP Focus 1" Tag="RsvpFocus" />
+                                    <ComboBoxItem Content="RSVP Focus 2" Tag="RsvpFocus2" />
                                     <ComboBoxItem Content="Basic Reading" Tag="BasicReading" />
                                 </ComboBox>
                                 <ToggleSwitch x:Name="HighlightToggle" Header="Highlight current line"

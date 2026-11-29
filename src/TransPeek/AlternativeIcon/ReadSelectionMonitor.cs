@@ -26,6 +26,10 @@ public sealed class ReadSelectionMonitor : IDisposable
     private readonly Action<string, (int X, int Y)> _onSelectionChanged;
     private readonly Action _onSelectionCleared;
     private readonly TimeSpan _interval;
+    // Foreground-window info for the gate-clear log (CI272 flicker):
+    // which window was foreground when the gate flapped. Supplied by
+    // App (it owns the HWNDs); null when no provider was given.
+    private readonly Func<string>? _getForegroundInfo;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
     private string _lastText = "";
@@ -57,12 +61,14 @@ public sealed class ReadSelectionMonitor : IDisposable
         Func<bool> isReadSurfaceActive,
         Action<string, (int X, int Y)> onSelectionChanged,
         Action onSelectionCleared,
-        TimeSpan? interval = null)
+        TimeSpan? interval = null,
+        Func<string>? getForegroundInfo = null)
     {
         _isReadSurfaceActive = isReadSurfaceActive;
         _onSelectionChanged = onSelectionChanged;
         _onSelectionCleared = onSelectionCleared;
         _interval = interval ?? TimeSpan.FromMilliseconds(300);
+        _getForegroundInfo = getForegroundInfo;
     }
 
     public void Start()
@@ -91,8 +97,10 @@ public sealed class ReadSelectionMonitor : IDisposable
                         {
                             // Flicker diagnosis: log WHY the selection
                             // cleared (gate vs UIA read) + its length.
+                            // The fg info names the window that stole
+                            // foreground while the gate flapped.
                             WindowDiagnostics.AppendLine(
-                                $"[Flicker] altClear reason=gate lastLen={_lastText.Length}");
+                                $"[Flicker] altClear reason=gate lastLen={_lastText.Length} {ForegroundInfo()}");
                             _lastText = "";
                             _onSelectionCleared();
                         }
@@ -156,6 +164,21 @@ public sealed class ReadSelectionMonitor : IDisposable
         finally
         {
             automation?.Dispose();
+        }
+    }
+
+    // Foreground-window info for the gate-clear log: which window was
+    // foreground when the gate flapped (the flicker cause). Empty when
+    // no provider was given, or when reading it fails.
+    private string ForegroundInfo()
+    {
+        try
+        {
+            return _getForegroundInfo?.Invoke() ?? "";
+        }
+        catch
+        {
+            return "";
         }
     }
 

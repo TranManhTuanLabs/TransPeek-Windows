@@ -193,17 +193,24 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         private set => SetField(ref _contextStyle, value);
     }
 
-    /// <summary>Reading style: "RsvpFocus" (default) or "BasicReading".
-    /// Display names are "RSVP Focus" / "Basic Reading" (never "Style
-    /// 1" / "Style 2" — mac parity).</summary>
+    /// <summary>Reading style: "RsvpFocus" (Focus 1, default),
+    /// "RsvpFocus2" (Focus 2) or "BasicReading". Display names are
+    /// "RSVP Focus 1" / "RSVP Focus 2" / "Basic Reading" (never
+    /// "Style 1" / "Style 2" — mac parity).</summary>
     public string ReadingStyle
     {
         get => _readingStyle;
         private set => SetField(ref _readingStyle, value);
     }
 
-    /// <summary>True for the RSVP focus style (the current design).</summary>
-    public bool IsRsvpStyle => string.Equals(_readingStyle, "RsvpFocus", StringComparison.OrdinalIgnoreCase);
+    /// <summary>True for both RSVP focus styles (Focus 1 + Focus 2).</summary>
+    public bool IsRsvpStyle => IsFocus1 || IsFocus2;
+
+    /// <summary>True for RSVP Focus 1 (focus + around text above and below).</summary>
+    public bool IsFocus1 => string.Equals(_readingStyle, "RsvpFocus", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True for RSVP Focus 2 (focus + around text below only).</summary>
+    public bool IsFocus2 => string.Equals(_readingStyle, "RsvpFocus2", StringComparison.OrdinalIgnoreCase);
 
     public bool HighlightCurrentLine
     {
@@ -673,7 +680,8 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
     }
 
     private static string NormalizeReadingStyle(string style)
-        => string.Equals(style, "BasicReading", StringComparison.OrdinalIgnoreCase) ? "BasicReading" : "RsvpFocus";
+        => string.Equals(style, "BasicReading", StringComparison.OrdinalIgnoreCase) ? "BasicReading"
+        : string.Equals(style, "RsvpFocus2", StringComparison.OrdinalIgnoreCase) ? "RsvpFocus2" : "RsvpFocus";
 
     /// <summary>Toggle the Style 2 line highlight (the Settings
     /// popover). Persisted; the highlight also auto-shows while TTS

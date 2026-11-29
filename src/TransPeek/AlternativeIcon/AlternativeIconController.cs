@@ -7,6 +7,7 @@
 // synthesizer of its own anymore).
 
 using Microsoft.UI.Dispatching;
+using WinRT.Interop;
 
 namespace TransPeek.AlternativeIcon;
 
@@ -21,6 +22,11 @@ public sealed class AlternativeIconController : IDisposable
     private string _selectedText = "";
     private (int X, int Y) _selectedPoint;
     private bool _disposed;
+
+    /// <summary>HWND of the alternative icon window, captured on the UI
+    /// thread at construction. App reads it to name the foreground
+    /// window in the flicker log (which window stole foreground).</summary>
+    public IntPtr IconHwnd { get; }
 
     /// <param name="isReadSurfaceActive">True while a Read surface is
     /// the foreground window. Evaluated on the monitor's background
@@ -37,11 +43,15 @@ public sealed class AlternativeIconController : IDisposable
     /// <param name="uiQueue">The UI thread's queue (captured in
     /// App.OnLaunched) — the monitor reports on a background thread,
     /// so every icon call marshals through it.</param>
+    /// <param name="getForegroundInfo">Foreground-window info for the
+    /// monitor's gate-clear log (which window stole foreground while
+    /// the gate flapped). App supplies it; null = no fg info logged.</param>
     public AlternativeIconController(
         Func<bool> isReadSurfaceActive,
         Action<string, (int X, int Y)> onTranslateRequested,
         Action<string, (int X, int Y)> onSpeakRequested,
-        DispatcherQueue uiQueue)
+        DispatcherQueue uiQueue,
+        Func<string>? getForegroundInfo = null)
     {
         _isReadSurfaceActive = isReadSurfaceActive;
         _onTranslateRequested = onTranslateRequested;
@@ -50,10 +60,12 @@ public sealed class AlternativeIconController : IDisposable
         _monitor = new ReadSelectionMonitor(
             isReadSurfaceActive,
             OnSelectionChanged,
-            OnSelectionCleared);
+            OnSelectionCleared,
+            getForegroundInfo: getForegroundInfo);
         // Window creation is UI-thread work: App builds this
         // controller in OnLaunched, on the UI thread.
         _icon = new AlternativeIconWindow();
+        IconHwnd = WindowNative.GetWindowHandle(_icon);
         _icon.OpenRequested += OnIconOpenRequested;
         _icon.SpeakRequested += OnIconSpeakRequested;
     }
