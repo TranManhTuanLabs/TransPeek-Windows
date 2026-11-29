@@ -306,6 +306,11 @@ public sealed class AppSettings
     public bool LaunchAtLogin { get; set; } = false;
     public bool HasCompletedOnboarding { get; set; } = false;
 
+    // Diagnostics log recording (Manh 2026-11-29): off by default —
+    // turn on from tray -> Diagnose only while investigating, so
+    // windows.log stays short.
+    public bool DiagnosticsLoggingEnabled { get; set; } = false;
+
     public bool IsProviderEnabled(string id)
         => !DisabledProviderIds.Contains(id, StringComparer.Ordinal);
 

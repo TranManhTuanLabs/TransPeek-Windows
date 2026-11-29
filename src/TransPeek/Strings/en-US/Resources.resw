@@ -63,6 +63,9 @@
   <data name="Tray.Menu.DiagnoseOpenLog" xml:space="preserve">
     <value>Open windows.log</value>
   </data>
+  <data name="Tray.Menu.DiagnoseRecordLog" xml:space="preserve">
+    <value>Record diagnostics log</value>
+  </data>
   <data name="Tray.Section.Capture" xml:space="preserve">
     <value>Text Capture from Screen</value>
   </data>

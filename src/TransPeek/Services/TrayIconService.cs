@@ -30,6 +30,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TransPeek.Assets;
+using TransPeek.Core.Settings;
 
 namespace TransPeek.Services;
 
@@ -44,6 +45,10 @@ public sealed class TrayIconService : IDisposable
     private readonly MenuFlyoutItem _clipboardTranslationItem;
     private readonly MenuFlyoutItem _clipboardOcrTranslatedItem;
     private readonly MenuFlyoutItem _screenshotOcrItem;
+
+    // The diagnostics-log toggle: its text shows the on/off state,
+    // refreshed whenever the setting flips (ToggleDiagnosticsLogging).
+    private readonly MenuFlyoutItem _diagnosticsLogItem;
 
     // The .ico stream behind the tray Icon: Icon(Stream) needs the
     // stream to stay open while the Icon is used, so it lives here
@@ -127,6 +132,12 @@ public sealed class TrayIconService : IDisposable
         };
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseWindows", "List windows", "\uE946", diagnoseWindows));
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenLog", "Open windows.log", "\uE8A5", diagnoseOpenLog));
+        // Record toggle (Manh 2026-11-29): the item's text shows the
+        // state ("Record diagnostics log: Off/On") — no icon, the state
+        // is the indicator. Clicking flips the setting and saves it.
+        _diagnosticsLogItem = Item("Tray.Menu.DiagnoseRecordLog", "Record diagnostics log", "", ToggleDiagnosticsLogging);
+        diagnoseSub.Items.Add(_diagnosticsLogItem);
+        RefreshDiagnosticsLogText();
         menu.Items.Add(diagnoseSub);
         // Restart (Manh 2026-11-14): recovery when the app misbehaves,
         // e.g. after an OCR engine switch that crashes it. Glyph E72C
@@ -184,6 +195,26 @@ public sealed class TrayIconService : IDisposable
         _clipboardOcrTranslatedItem.KeyboardAcceleratorTextOverride = FormatHotkey(App.Settings.ClipboardOcrTranslatedHotkey);
         _screenshotOcrItem.KeyboardAcceleratorTextOverride = FormatHotkey(App.Settings.OcrHotkey);
     }
+
+    /// <summary>Diagnostics log toggle (Manh 2026-11-29): flip the
+    /// recording setting, save it, show the new state in the menu.
+    /// The marker lines bracket the recorded section in windows.log.</summary>
+    private void ToggleDiagnosticsLogging()
+    {
+        // Turning off: mark the end of the recorded section first —
+        // the gate still lets it through while the setting is on.
+        if (App.Settings.DiagnosticsLoggingEnabled)
+            WindowDiagnostics.AppendLine("Diagnostics logging disabled");
+        App.Settings.DiagnosticsLoggingEnabled = !App.Settings.DiagnosticsLoggingEnabled;
+        SettingsStore.Save(App.Settings);
+        RefreshDiagnosticsLogText();
+        if (App.Settings.DiagnosticsLoggingEnabled)
+            WindowDiagnostics.AppendLine("Diagnostics logging enabled");
+    }
+
+    private void RefreshDiagnosticsLogText()
+        => _diagnosticsLogItem.Text = AppStrings.Get("Tray.Menu.DiagnoseRecordLog", "Record diagnostics log")
+            + ": " + (App.Settings.DiagnosticsLoggingEnabled ? "On" : "Off");
 
     /// <summary>Header: app name + version, plus the CI build number in
     /// parentheses when the build was stamped by CI — mac parity

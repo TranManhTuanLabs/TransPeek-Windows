@@ -77,6 +77,12 @@ internal static class WindowDiagnostics
     {
         try
         {
+            // Record toggle (Manh 2026-11-29): background diagnostic
+            // lines only land in windows.log while recording is on.
+            // The explicit "List windows" snapshot (Write) is not
+            // gated — it is a one-off user action.
+            if (!App.Settings.DiagnosticsLoggingEnabled)
+                return;
             var dir = TransPeek.Core.Dictionary.AppPaths.LocalDataDirectory;
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "windows.log"),
