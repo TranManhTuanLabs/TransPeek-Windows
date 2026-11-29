@@ -8,6 +8,13 @@
 
 - **Đẩy các file liên quan GỘP 1 COMMIT**, không đẩy từng file qua web editor
   (mỗi lần sửa web là 1 commit, repo đi qua trạng thái dở dang, CI đỏ giữa chừng).
+- **Tách bước rủi ro vs gộp sửa độc lập (Manh 2026-11-29):** sửa nhỏ ĐỘC LẬP
+  thì gộp 1 commit + 1 run CI + 1 lượt test (đỡ tốn CI); việc RỦI RO, bước sau
+  dựa bước trước thì TÁCH từng bước nhỏ, mỗi bước 1 commit riêng — CI đỏ thì
+  biết đúng bước nào hỏng, revert được đúng bước đó mà giữ phần ngon. Ví dụ:
+  WordPlayer tách 4-5 bước (interface+player → nối timer → nối loa → resume
+  đúng từ → dọn code trùng); TokenIndexMap (code mới, không đổi hành vi) thì
+  1 commit là đủ.
 - **KHÔNG đẩy commit mới khi run trước còn đang chạy**
   (2 run chồng nhau làm bước Create/Delete pre-release đua nhau xoá bản mới hơn).
 - **Commit chỉ sửa docs (`docs/**`, `*.md`) KHÔNG trigger CI** (do `paths-ignore`).
