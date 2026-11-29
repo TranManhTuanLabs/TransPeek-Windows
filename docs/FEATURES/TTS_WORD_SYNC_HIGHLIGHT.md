@@ -517,6 +517,62 @@ tạo nhánh cùng tên sau khi mac ổn).
 | `handleWordRange` trên trang — đổi tra theo NSRange sang tra theo chỉ số token | **Windows CHƯA CÓ hàm này** — trên trang hiện chỉ ở mức đoạn văn, chưa có tra theo từ: `BlockTextHoverService.TryGetParagraph` (321: `RangeFromPoint` → `ExpandToEnclosingUnit(Paragraph)` → `GetBoundingRectangles`) + `TryGetBlockText` (277); `ContinuousListenController.TryGetParagraphAt` (164); `TextParagraph` (Text + Rect); `ContinuousListenChain` | Việc mới là CỘNG THÊM (tokenize đoạn bằng `RsvpEngine.SplitWords` + map chỉ số từ → rect qua UIA `GetBoundingRectangles` từng từ/dòng, app nào không cho rect từ thì rơi về rect đoạn). Đường probe đoạn hiện có KHÔNG được sửa — map mới mà lệch với probe thì highlight sai từ |
 | resume — đổi từ "đọc lại từ đầu slide" sang "đọc tiếp từ đúng từ đã dừng" | `RsvpReaderViewModel.SetPlaying(bool)` (396): đang tạm dừng thì `RestartPacing()` từ vị trí đang giữ (mức cụm/slide-dòng); đọc xong rồi thì đọc mới từ slide 0 / dòng 0. SwiftRead đổi thành đọc tiếp từ đúng từ đã dừng (`CurrentWordIndex`, xem §7.4) — đổi hành vi có chủ ý; `Restart()` (731) vẫn là "đọc lại từ đầu" | Resume sai điểm thì đọc lại từ đầu cụm/slide thay vì đúng từ — phải test rõ: tạm dừng giữa cụm rồi resume, đọc xong rồi bấm phát lại |
 
+### 7.11 Auto-switch language — tự chuyển giọng theo ngôn ngữ trong context (Manh 2026-11-29, thêm vào plan 20:22 + 20:24)
+
+Context chứa 2 ngôn ngữ thì giọng tự chuyển theo từng đoạn. **KHÔNG hardcode
+cặp EN–VI** — user chọn tập ngôn ngữ mình nghe trong Settings, mặc định English
++ ngôn ngữ hệ thống (máy Manh: EN + VI; máy user Pháp: EN + FR; đổi được).
+Mặc định 1 ngôn ngữ là English (fallback khi nhận diện không chắc) — English là
+ngôn ngữ gốc của app + phổ biến nhất; mặc định chứ không ghi cứng. Nằm trong
+TTS driver chung nên chạy cả trên trang lẫn trong reader — là engine cho
+control "autoswitch voice" đã nêu trong `SPEECH_PLAYER.md` §1. **Làm sau
+WordPlayer** (cần `TokenIndexMap` + TTS driver thống nhất trước). Đã ghi vào §7
+repo mac (commit `29dbc461` + `45eb8865`, docs-only).
+
+**Lớp 1 — dùng source/target đã set (ưu tiên trước, không cần nhận diện):
+Windows ĐÃ CÓ ở panel.** Speak text gốc thì giọng source language, speak bản
+dịch thì giọng target language — user đã set sẵn trong panel:
+- Panel: loa input → `SpeakAsync(_sourceText, _detectedSourceLanguage ??
+  App.Settings.SourceLanguage)`; loa output → `SpeakAsync(_translationText,
+  App.Settings.TargetLanguage)` (`TranslatePanelWindow.xaml.cs:320, 658, 662,
+  778, 781`). `_detectedSourceLanguage` là ngôn ngữ provider dịch tự nhận
+  diện lúc dịch (khi source = Auto).
+- Reader chỉ đọc text gốc nên luôn đọc bằng giọng ngôn ngữ gốc (xem dưới);
+  trên trang click-to-listen cũng nói text đã chọn bằng ngôn ngữ nguồn
+  (`App.xaml.cs:867`: source = Auto thì nhận diện, không thì dùng source đã set).
+
+**Lớp 2 — nhận diện theo đoạn (chỉ khi ngôn ngữ chưa biết, hoặc 1 text chứa 2
+ngôn ngữ bên trong): Windows CHƯA CÓ đủ.** Đối chiếu code thật (main `ca2e6a9e`):
+
+- **Có sẵn 1 heuristic vi/en, toàn-text — không phải recognizer chung:**
+  `SystemSpeechService.DetectLanguage(text)` (`Services/SystemSpeechService.cs:79`)
+  chỉ quét dấu tiếng Việt (ăâêôơưđ + nguyên âm có dấu) → có dấu thì `"vi"`,
+  không thì `"en"`. Dùng ở 3 chỗ, đều toàn-text: reader lúc nạp text
+  (`RsvpReaderViewModel:366`, `_speakLanguageCode` mặc định `"en"`, mọi cụm
+  sau đó đọc cùng 1 giọng này — `SpeakCurrentPhraseAsync:544`); click-to-listen
+  trên trang (`App.xaml.cs:867`); cả chuỗi chain giữ 1 ngôn ngữ
+  (`ContinuousListenController.StartChain(paragraph, language, ...)`).
+  Text lẫn 2 ngôn ngữ hôm nay đọc bằng 1 giọng duy nhất — đó đúng là chỗ
+  Lớp 2 phải sửa.
+- **Thiếu 4 thứ:** (1) recognizer chung cho mọi ngôn ngữ trong tập user chọn
+  (DetectLanguage chỉ biết vi/en — tiếng Pháp, Trung, Hàn... không nhận diện
+  được); (2) tách text thành từng đoạn theo ngôn ngữ (cần token map từ bước
+  WordPlayer); (3) tập ngôn ngữ nghe trong Settings (chưa có setting này —
+  chỉ có `SourceLanguage`/`TargetLanguage`; mặc định English + ngôn ngữ hệ
+  thống chưa làm); (4) quy tắc đoạn quá ngắn thì không chuyển giọng (giữ
+  nguyên tắc chung như mac).
+- **Ràng buộc 1 utterance = 1 giọng (giống mac):** `SpeakAsync(text,
+  languageCode)` (`SystemSpeechService.cs:95`) đặt voice rõ ràng theo từng
+  lần gọi (`PickVoice(languageCode)`, 115 — không đặt thì giọng lần trước
+  dính sang ngôn ngữ sau). Muốn chuyển giọng giữa chừng thì chia thành từng
+  utterance theo đoạn, nối tiếp như chuỗi cụm hiện tại — không nhét 2 giọng
+  vào 1 lần gọi.
+- **Cơ chế nhận diện của Windows chưa kiểm chứng — cần spike riêng, không
+  đoán tên API.** Khi tới bước này: tra tài liệu chính chủ (Microsoft Learn)
+  xem Windows có API nhận diện ngôn ngữ nào dùng được (on-device, không gọi
+  mạng), đối chiếu với heuristic hiện có — chỉ dùng khi đã xác minh, không
+  lấy tên từ trí nhớ hay trang thứ ba.
+
 ## Liên kết
 
 - Spec mac: repo `TranManhTuanLabs/TransPeek`,
