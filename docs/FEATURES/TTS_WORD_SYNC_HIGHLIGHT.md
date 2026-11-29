@@ -526,8 +526,9 @@ Mặc định 1 ngôn ngữ là English (fallback khi nhận diện không chắ
 ngôn ngữ gốc của app + phổ biến nhất; mặc định chứ không ghi cứng. Nằm trong
 TTS driver chung nên chạy cả trên trang lẫn trong reader — là engine cho
 control "autoswitch voice" đã nêu trong `SPEECH_PLAYER.md` §1. **Làm sau
-WordPlayer** (cần `TokenIndexMap` + TTS driver thống nhất trước). Đã ghi vào §7
-repo mac (commit `29dbc461` + `45eb8865`, docs-only).
+bước 3** (WordPlayer + highlight từng từ + resume, vì cần `TokenIndexMap` +
+TTS driver thống nhất trước). Đã ghi vào §7 repo mac (commit `29dbc461` +
+`45eb8865`, docs-only).
 
 **Lớp 1 — dùng source/target đã set (ưu tiên trước, không cần nhận diện):
 Windows ĐÃ CÓ ở panel.** Speak text gốc thì giọng source language, speak bản
@@ -572,6 +573,31 @@ ngôn ngữ bên trong): Windows CHƯA CÓ đủ.** Đối chiếu code thật (
   xem Windows có API nhận diện ngôn ngữ nào dùng được (on-device, không gọi
   mạng), đối chiếu với heuristic hiện có — chỉ dùng khi đã xác minh, không
   lấy tên từ trí nhớ hay trang thứ ba.
+
+**Nguyên tắc chung (Manh 2026-11-29 21:03, đã ghi §7 mac, commit `38b61b7c`):
+TTS speak theo ngôn ngữ trong context, switch giọng cho đúng.** Giọng đi theo
+text đang đọc, không đi theo 1 ngôn ngữ cố định:
+- Context trộn EN + VI trong câu → nhận diện từng đoạn + auto-switch.
+- Context chỉ EN → speak đúng giọng EN (không cần switch).
+- Context chỉ VI → speak đúng giọng VI (không cần switch).
+
+**Trường hợp cụ thể (context EN+VI, target VI)** — bảng mac, nguyên tắc chung
+giữ nguyên cho Windows; cột cuối ghi rõ ô nào Windows đã có hôm nay:
+
+| # | Source | System | Tập TTS mặc định | Đọc text gốc (trộn EN+VI) | Đọc bản dịch | Windows hôm nay |
+|---|---|---|---|---|---|---|
+| 1 | Auto (thường dùng nhất) | EN | {EN, VI} | Nhận diện từng đoạn, giới hạn {EN, VI} | Giọng VI theo target | Bản dịch giọng VI: ĐÃ CÓ (panel đọc bản dịch bằng `TargetLanguage`). Nhận diện từng đoạn: CHƯA (Lớp 2) |
+| 2 | English (chọn thẳng) | EN | {EN, VI} | Bắt đầu giọng EN + gợi ý EN; đoạn nào chắc là VI thì chuyển VI, hết đoạn VI thì về EN | Giọng VI | "Gợi ý EN" = lấy source làm gợi ý nhận diện — CHƯA CÓ cơ chế gợi ý |
+| 3 | Auto | VI | {EN, VI} | Như case 1 | Giọng VI | Như case 1 |
+| 4 | English | VI | {EN, VI} | Như case 2 | Giọng VI | Như case 2 |
+
+Tập TTS = {English (fallback)} ∪ {ngôn ngữ hệ thống} ∪ {source nếu chọn thẳng}
+∪ {target}, bỏ trùng — không ghi cứng cặp nào. System EN hay VI đều ra
+{EN, VI} trong ví dụ này vì VI đã có trong target. Nhận diện chỉ chạy khi cần
+(source Auto hoặc text trộn 2 ngôn ngữ); đoạn quá ngắn hoặc nhận diện không
+chắc thì không chuyển giọng, giữ giọng hiện tại. (Windows hôm nay chạy
+`DetectLanguage` toàn-text mỗi lần nạp text/bấm nghe — việc "chỉ chạy khi cần"
+là 1 phần của Lớp 2, chưa làm.)
 
 ## Liên kết
 
