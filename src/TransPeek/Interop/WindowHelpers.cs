@@ -37,7 +37,11 @@ internal static class WindowHelpers
     }
 
     /// <summary>Show a window without stealing keyboard focus (the panel
-    /// must not yank focus out of the app the user is translating in).</summary>
+    /// must not yank focus out of the app the user is translating in).
+    /// SWP_NOACTIVATE is what makes this true: without it SetWindowPos
+    /// activates the window on every show — the alt icon took foreground
+    /// and its own gate hid it again (flicker, log 281), and the panel
+    /// stole focus on show (same root cause, Manh 2026-11-29).</summary>
     public static void ShowWithoutActivation(Window window)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
@@ -45,7 +49,7 @@ internal static class WindowHelpers
         var next = new IntPtr(exStyle.ToInt64() | (long)NativeMethods.WS_EX_NOACTIVATE);
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, next);
         NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_SHOWWINDOW);
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
     }
 
     /// <summary>Activate a window that was shown with
