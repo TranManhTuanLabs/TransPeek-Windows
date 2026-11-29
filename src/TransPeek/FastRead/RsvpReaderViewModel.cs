@@ -16,8 +16,6 @@
 
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
 using TransPeek.Core.FastRead;
 using TransPeek.Core.Settings;
 using TransPeek.Services;
@@ -56,12 +54,16 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
     /// view model (the panel creates a fresh one per read).</summary>
     public event Action? PlayingStarted;
 
-    private readonly DispatcherTimer _timer = new();
-    // The UI-thread queue, captured at construction (the view model is
-    // always built on the UI thread). DispatcherTimer has NO
-    // DispatcherQueue property in WinUI, so SpeechEnded — which may
-    // arrive off the UI thread — is marshalled through this queue.
-    private readonly DispatcherQueue? _dispatcherQueue;
+    // The WordPlayer (SwiftRead): one word pointer shared by both
+    // pacing drivers — the silent WPM timer and the phrase speaker.
+    // The view model follows the pointer (WordAdvanced) to update
+    // the slide / line display; it no longer advances the position
+    // itself. The adapters own the DispatcherTimer and the speech
+    // service; the player owns the generation guard + the fallback.
+    private readonly IWordPlayer _wordPlayer;
+    private readonly DispatcherTimerClockAdapter _wordPlayerClock;
+    private readonly SystemSpeechPlayerAdapter _wordPlayerSpeech;
+    private TokenIndexMap _tokenMap = new([], [], [], [], []);
     private RsvpDocument _document = new([], [], TimeSpan.Zero);
     private string _sourceText = "";
     private int _currentSlide;
@@ -102,17 +104,10 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
     // Language the read is spoken in (vi/en heuristic, same as the
     // float icon's speak — SystemSpeechService.DetectLanguage).
     private string _speakLanguageCode = "en";
-    // Speech generation: each spoken phrase bumps it, so a SpeechEnded
-    // arriving for an older utterance (after a seek/stop) is ignored
-    // instead of advancing the read one extra phrase.
-    private int _speechGeneration;
-    private int _expectedSpeechGeneration;
     // Phrases for continuous reading (phương án 1): the text split
-    // into sentence/clause utterances, and the phrase being spoken.
-    // The phrase owns the position while sound is on — the focus
-    // follows the voice phrase by phrase.
+    // into sentence/clause utterances. The player owns the phrase
+    // being spoken now (derived from the word pointer via the map).
     private IReadOnlyList<RsvpPhrase> _phrases = [];
-    private int _currentPhraseIndex;
     // Elapsed reading time (mac RSVPView.elapsedSeconds): banked across
     // the playing stretches of the current read, for the completion
     // line + share text. The stretch clock starts when playback starts
@@ -261,11 +256,10 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         {
             if (_speaker == value)
                 return;
-            if (_speaker is not null)
-                _speaker.SpeechEnded -= OnSpeechEnded;
             _speaker = value;
-            if (_speaker is not null)
-                _speaker.SpeechEnded += OnSpeechEnded;
+            // The player speaks through the adapter — hand it the new
+            // service (the adapter re-subscribes SpeechEnded itself).
+            _wordPlayerSpeech.Service = value;
             OnPropertyChanged();
         }
     }
@@ -346,8 +340,12 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
 
     public RsvpReaderViewModel()
     {
-        _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
-        _timer.Tick += (_, _) => AdvancePosition();
+        _wordPlayerClock = new DispatcherTimerClockAdapter();
+        _wordPlayerSpeech = new SystemSpeechPlayerAdapter();
+        _wordPlayer = new WordPlayer(_wordPlayerClock, _wordPlayerSpeech);
+        _wordPlayer.WordAdvanced += FollowWord;
+        _wordPlayer.Finished += OnPlayerFinished;
+        _wordPlayer.SpeechStarting += () => SpeechStarting?.Invoke();
     }
 
     /// <summary>Load new text and show the first slide (paused — the
@@ -362,17 +360,21 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         // Phrases for continuous reading (phương án 1): one spoken
         // utterance per sentence/clause, built with the lines.
         _phrases = RsvpEngine.BuildPhrases(text);
-        _currentPhraseIndex = 0;
+        _tokenMap = RsvpEngine.BuildTokenMap(text, App.Settings.RsvpWpm, App.Settings.RsvpChunkSize);
         _speakLanguageCode = SystemSpeechService.DetectLanguage(text);
         _currentSlide = 0;
         IsFinished = false;
-        _timer.Stop();
-        StopSpeech();
-        IsPlaying = false;
+        // The style is read first — the player input's advance unit
+        // (slide / line) depends on it.
+        ReadingStyle = NormalizeReadingStyle(App.Settings.RsvpReadingStyle);
         // A new read starts with the last saved speaker state (shared
         // + remembered, Manh 2026-11-23, mac parity: one key, default
         // OFF). Only the speaker button changes the saved state.
         IsSoundOn = App.Settings.RsvpSoundOn;
+        _wordPlayer.Pause();
+        _wordPlayer.Load(BuildPlayerInput());
+        _wordPlayer.SetSpeechEnabled(UsePhraseSpeech);
+        IsPlaying = false;
         // A new text is a new read — the elapsed clock restarts.
         _accumulatedElapsed = TimeSpan.Zero;
         _playStartedAt = null;
@@ -383,7 +385,6 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         ContextDisplay = App.Settings.RsvpContextDisplay;
         ColorScheme = App.Settings.RsvpColorScheme;
         ContextStyle = NormalizeContextStyle(App.Settings.RsvpContextStyle);
-        ReadingStyle = NormalizeReadingStyle(App.Settings.RsvpReadingStyle);
         HighlightCurrentLine = App.Settings.RsvpHighlightCurrentLine;
         Notify(nameof(SlideCount), nameof(TotalWords), nameof(TotalDuration), nameof(HasSlides),
             nameof(Style2Lines), nameof(Style2LineCount), nameof(Style2CurrentLineIndex),
@@ -419,15 +420,17 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
                 }
             }
             // A playing stretch starts: the clock runs until pause.
+            // The player resumes from the exact stopped word (the
+            // pointer it kept) — or from word 0 after a finish.
             _playStartedAt = DateTimeOffset.UtcNow;
-            RestartPacing();
+            _wordPlayer.SetSpeechEnabled(UsePhraseSpeech);
+            _wordPlayer.Play();
         }
         else
         {
             // A stretch ends: bank its time into the total.
             BankElapsed();
-            _timer.Stop();
-            StopSpeech();
+            _wordPlayer.Pause();
         }
         UpdateContext();
         Notify(nameof(HighlightVisible));
@@ -437,65 +440,79 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
             PlayingStarted?.Invoke();
     }
 
-    /// <summary>Restart the pacing for the current unit after a change
-    /// (play / seek / style / WPM): with sound on and word-sync
-    /// enabled, the speech itself paces the read — one phrase at a
-    /// time, the focus following the voice (continuous reading,
-    /// phương án 1); otherwise the WPM timer paces, as today. The
-    /// timer path is untouched by the sound path, so silent reading
-    /// behaves exactly like before this feature.</summary>
-    private void RestartPacing()
-    {
-        _timer.Stop();
-        if (UsePhraseSpeech)
-        {
-            // The position may have moved (seek / style / WPM) — the
-            // phrase restarts from the phrase containing the current
-            // word (mac parity: resume from the current slide/line).
-            _currentPhraseIndex = PhraseIndexForWord(CurrentWordIndex);
-            _ = SpeakCurrentPhraseAsync();
-        }
-        else
-        {
-            _timer.Interval = CurrentUnitDelay;
-            _timer.Start();
-        }
-    }
-
     /// <summary>Continuous reading is on when the speaker is on, a
     /// speaker is wired, and the Pro gate allows word-sync. Gate off
     /// (or no speaker) means the silent WPM timer, even with the
     /// speaker button on — mac parity (ProGate.wordSyncEnabled).</summary>
     private bool UsePhraseSpeech => _soundOn && _speaker is not null && ProGate.WordSyncEnabled;
 
-    /// <summary>Word index of the current position (the slide's first
-    /// word, Style 1, or the words before the current line, Style 2)
-    /// — for finding which phrase the read is in.</summary>
-    private int CurrentWordIndex => IsRsvpStyle
-        ? (_document.Slides.Count == 0 ? 0 : _document.Slides[_currentSlide].StartWordIndex)
-        : _style2Lines.Take(_style2CurrentLineIndex).Sum(CountWords);
+    /// <summary>Everything the player needs for the current text:
+    /// the map, the phrases, the delay of the unit containing a
+    /// word, the timer advance unit for the current style, and the
+    /// speech language.</summary>
+    private WordPlayerInput BuildPlayerInput()
+        => new(_tokenMap, _phrases, UnitDelayForWord,
+            IsRsvpStyle ? WordPlayerAdvance.Slide : WordPlayerAdvance.Line,
+            _speakLanguageCode);
 
-    /// <summary>Index of the phrase containing the given word (the
-    /// last phrase starting at or before it) — for resuming speech
-    /// from the current position after a pause / seek / style change.</summary>
-    private int PhraseIndexForWord(int wordIndex)
+    /// <summary>Rebuild the player input (a new style / WPM / chunk
+    /// changes the units) keeping the given word, and follow it on
+    /// screen. The explicit follow covers the rebuild case where the
+    /// word is unchanged but its unit moved.</summary>
+    private void ReloadPlayerKeepingWord(int word)
     {
-        var found = 0;
-        for (var i = 0; i < _phrases.Count; i++)
-        {
-            if (_phrases[i].StartWordIndex > wordIndex)
-                break;
-            found = i;
-        }
-        return found;
+        _wordPlayer.Load(BuildPlayerInput());
+        _wordPlayer.SeekToWord(word);
+        _wordPlayer.SetSpeechEnabled(UsePhraseSpeech);
+        FollowWord(_wordPlayer.CurrentWordIndex);
+        if (IsPlaying)
+            _wordPlayer.Play();
     }
 
-    /// <summary>Delay of the current unit for the timer path: the slide
-    /// delay (Style 1) or the line delay (Style 2 — words in the line
-    /// at the WPM rate, mac startStyle2PlaybackTask).</summary>
-    private TimeSpan CurrentUnitDelay => IsRsvpStyle
-        ? _document.Slides[_currentSlide].Delay
-        : LineDelay(_style2CurrentLineIndex);
+    /// <summary>Show the unit containing the given word (the display
+    /// follows the player's pointer — the WordAdvanced handler and
+    /// the rebuild / seek paths all come through here).</summary>
+    private void FollowWord(int word)
+    {
+        if (IsRsvpStyle)
+            ShowSlide(_tokenMap.SlideIndexForWord(word));
+        else
+            ShowLine(_tokenMap.LineIndexForWord(word));
+    }
+
+    /// <summary>The player finished the read: bank the last stretch
+    /// FIRST, so the completion line reads the final elapsed time
+    /// when IsFinished flips (same order as the old AdvanceSlide).</summary>
+    private void OnPlayerFinished()
+    {
+        SetPlaying(false);
+        IsFinished = true;
+        UpdateProgress();
+    }
+
+    /// <summary>First word of the given unit (slide / line) — for
+    /// turning a unit index (seek slider, step keys, style switch)
+    /// into the word the player seeks to.</summary>
+    private int UnitStartWord(int unitIndex)
+    {
+        if (IsRsvpStyle)
+        {
+            if (_document.Slides.Count == 0)
+                return 0;
+            return _document.Slides[Math.Clamp(unitIndex, 0, _document.Slides.Count - 1)].StartWordIndex;
+        }
+        return _style2Lines.Take(Math.Clamp(unitIndex, 0, Math.Max(0, _style2Lines.Count - 1))).Sum(CountWords);
+    }
+
+    /// <summary>Delay of the unit containing the given word, for the
+    /// player's timer: the slide delay (Style 1) or the line delay
+    /// (Style 2 — words in the line at the WPM rate).</summary>
+    private TimeSpan UnitDelayForWord(int word)
+        => IsRsvpStyle
+            ? (_document.Slides.Count == 0
+                ? TimeSpan.FromMilliseconds(RsvpEngine.MinSlideMs)
+                : _document.Slides[_tokenMap.SlideIndexForWord(word)].Delay)
+            : LineDelay(_tokenMap.LineIndexForWord(word));
 
     /// <summary>How long one Style 2 line takes at the current WPM
     /// (words / WPM, floored at 10 ms like a slide).</summary>
@@ -525,91 +542,6 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         return count;
     }
 
-    /// <summary>Speak the current phrase aloud (continuous reading:
-    /// one sentence/clause per utterance, so the voice never stutters
-    /// between words). The returned false (no voice installed, or
-    /// synthesis failed) falls back to the timer for this unit, so the
-    /// read keeps moving instead of stalling on a silent phrase.</summary>
-    private async Task SpeakCurrentPhraseAsync()
-    {
-        if (_speaker is null || !IsPlaying || !_soundOn || _phrases.Count == 0)
-            return;
-        var generation = ++_speechGeneration;
-        _expectedSpeechGeneration = generation;
-        var phrase = _phrases[Math.Clamp(_currentPhraseIndex, 0, _phrases.Count - 1)];
-        // A read starting to speak stops any click-to-listen session
-        // first (one voice at a time) — the app clears the float
-        // session (audio + indicator) before this phrase begins.
-        SpeechStarting?.Invoke();
-        var spoken = await _speaker.SpeakAsync(phrase.Text, _speakLanguageCode);
-        // The read may have paused / sought / switched style while the
-        // speech was starting — only fall back when this utterance is
-        // still the live one.
-        if (!spoken && generation == _expectedSpeechGeneration && IsPlaying && _soundOn)
-        {
-            _timer.Interval = CurrentUnitDelay;
-            _timer.Start();
-        }
-    }
-
-    /// <summary>A spoken phrase ended on its own: advance one phrase
-    /// and speak the next (TTS is the pacing clock while sound is on).
-    /// Stale events (an older utterance ending after a seek/stop) are
-    /// ignored via the generation, and via IsSpeaking — if a newer
-    /// utterance is already playing, this end belongs to the old one.
-    /// The event may arrive off the UI thread, so the advance runs on
-    /// the queue captured at construction; with no queue (built off
-    /// the UI thread) it runs inline as a best effort.</summary>
-    private void OnSpeechEnded(object? sender, EventArgs e)
-    {
-        var generation = _expectedSpeechGeneration;
-        if (_dispatcherQueue is null)
-            AdvanceAfterSpeechEnded(generation);
-        else
-            _dispatcherQueue.TryEnqueue(() => AdvanceAfterSpeechEnded(generation));
-    }
-
-    /// <summary>The UI-thread half of OnSpeechEnded: advance one phrase
-    /// and speak the next, unless this end is stale. The focus jumps
-    /// to the next phrase's slide / line, so the text follows the
-    /// voice phrase by phrase; after the last phrase the read
-    /// finishes, like the timer path.</summary>
-    private void AdvanceAfterSpeechEnded(int generation)
-    {
-        if (generation != _expectedSpeechGeneration || !IsPlaying || !_soundOn)
-            return;
-        if (_speaker?.IsSpeaking == true)
-            return;
-        if (!UsePhraseSpeech || _phrases.Count == 0)
-            return;
-        if (_currentPhraseIndex + 1 >= _phrases.Count)
-        {
-            // Finish: bank the last stretch FIRST, so the completion
-            // line reads the final elapsed time when IsFinished flips.
-            SetPlaying(false);
-            IsFinished = true;
-            UpdateProgress();
-            return;
-        }
-        _currentPhraseIndex++;
-        var phrase = _phrases[_currentPhraseIndex];
-        if (IsRsvpStyle)
-            ShowSlide(RsvpEngine.SlideIndexForWord(_document, phrase.StartWordIndex));
-        else
-            ShowLine(LineIndexForWord(phrase.StartWordIndex));
-        if (IsPlaying)
-            _ = SpeakCurrentPhraseAsync();
-    }
-
-    /// <summary>Stop any speech (a no-op when nothing is speaking) and
-    /// invalidate the pending SpeechEnded, so it cannot advance the
-    /// read after the stop.</summary>
-    private void StopSpeech()
-    {
-        _speechGeneration++;
-        _speaker?.Stop();
-    }
-
     /// <summary>Turn the sound on/off for this read (the speaker
     /// button). On while playing: stop the timer, speak the current
     /// unit. Off while playing: stop the speech, the timer takes over
@@ -631,18 +563,9 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         Notify(nameof(HighlightVisible));
         if (!IsPlaying)
             return;
-        if (soundOn && _speaker is not null)
-        {
-            // Back to phrase speech (or the timer when the gate is
-            // off) from the current position — RestartPacing picks.
-            RestartPacing();
-        }
-        else
-        {
-            StopSpeech();
-            _timer.Interval = CurrentUnitDelay;
-            _timer.Start();
-        }
+        // The player restarts the pacing on the new driver (speech
+        // or timer) from the exact current word.
+        _wordPlayer.SetSpeechEnabled(UsePhraseSpeech);
     }
 
     /// <summary>Switch the reading style (the Settings picker). The
@@ -658,24 +581,17 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         var fraction = PositionCount > 1
             ? (double)CurrentPositionIndex / (PositionCount - 1)
             : 0;
-        // Stop the sound first (without touching the timer — the
-        // pacing restarts below for the new style).
+        // Stop the sound first (the pacing restarts below for the
+        // new style, on the timer).
         if (_soundOn)
-        {
-            StopSpeech();
             IsSoundOn = false;
-        }
         ReadingStyle = style;
         App.Settings.RsvpReadingStyle = style;
         SettingsStore.Save(App.Settings);
         var newCount = PositionCount;
         var newIndex = newCount == 0 ? 0 : (int)Math.Round(fraction * (newCount - 1));
-        if (IsRsvpStyle)
-            ShowSlide(newIndex);
-        else
-            ShowLine(newIndex);
-        if (IsPlaying)
-            RestartPacing();
+        // Keep the same share of the text: the new unit's first word.
+        ReloadPlayerKeepingWord(UnitStartWord(newIndex));
         Notify(nameof(HighlightVisible));
     }
 
@@ -712,12 +628,10 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         if (PositionCount == 0)
             return;
         IsFinished = false;
-        if (IsRsvpStyle)
-            ShowSlide(index);
-        else
-            ShowLine(index);
-        if (IsPlaying)
-            RestartPacing();
+        // The argument is a unit index (slide / line) — the player
+        // seeks to that unit's first word and the display follows.
+        _wordPlayer.SeekToWord(UnitStartWord(index));
+        FollowWord(_wordPlayer.CurrentWordIndex);
         UpdateProgress();
     }
 
@@ -851,50 +765,6 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         ShowSlide(_currentSlide);
     }
 
-    private void AdvancePosition()
-    {
-        if (IsRsvpStyle)
-            AdvanceSlide();
-        else
-            AdvanceLine();
-    }
-
-    private void AdvanceSlide()
-    {
-        if (_currentSlide + 1 >= _document.Slides.Count)
-        {
-            // Finish: bank the last stretch FIRST, so the completion
-            // line reads the final elapsed time when IsFinished flips.
-            SetPlaying(false);
-            IsFinished = true;
-            UpdateProgress();
-            return;
-        }
-        ShowSlide(_currentSlide + 1);
-        if (IsPlaying)
-            _timer.Interval = _document.Slides[_currentSlide].Delay;
-    }
-
-    /// <summary>Style 2 advance (mac startStyle2PlaybackTask): one
-    /// focus line at a time, at the WPM pace for that line's words.
-    /// The timer path re-arms itself; while sound is on, the speech
-    /// path advances phrases instead (AdvanceAfterSpeechEnded), so
-    /// this only runs on the timer when speech fell back to it.</summary>
-    private void AdvanceLine()
-    {
-        if (_style2CurrentLineIndex + 1 >= _style2Lines.Count)
-        {
-            // Finish: same bank-first order as AdvanceSlide.
-            SetPlaying(false);
-            IsFinished = true;
-            UpdateProgress();
-            return;
-        }
-        ShowLine(_style2CurrentLineIndex + 1);
-        if (IsPlaying)
-            _timer.Interval = LineDelay(_style2CurrentLineIndex);
-    }
-
     private void ShowLine(int index)
     {
         if (_style2Lines.Count == 0)
@@ -907,22 +777,6 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         _style2CurrentLineIndex = Math.Clamp(index, 0, _style2Lines.Count - 1);
         Notify(nameof(Style2CurrentLineIndex), nameof(CurrentPositionIndex), nameof(PositionCount));
         UpdateProgress();
-    }
-
-    /// <summary>Index of the Style 2 line containing the given word
-    /// index (for keeping the reading position when WPM changes —
-    /// the slide equivalent is RsvpEngine.SlideIndexForWord).</summary>
-    private int LineIndexForWord(int wordIndex)
-    {
-        wordIndex = Math.Clamp(wordIndex, 0, Math.Max(0, TotalWords - 1));
-        var seen = 0;
-        for (var i = 0; i < _style2Lines.Count; i++)
-        {
-            seen += CountWords(_style2Lines[i]);
-            if (wordIndex < seen)
-                return i;
-        }
-        return Math.Max(0, _style2Lines.Count - 1);
     }
 
     private void ShowSlide(int index)
@@ -949,27 +803,14 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
     {
         if (_document.Slides.Count == 0 || string.IsNullOrEmpty(_sourceText))
             return;
-        var wordIndex = IsRsvpStyle
-            ? _document.Slides[_currentSlide].StartWordIndex
-            : _style2Lines.Take(_style2CurrentLineIndex).Sum(CountWords);
+        var wordIndex = _wordPlayer.CurrentWordIndex;
         _document = RsvpEngine.Build(_sourceText, _wpm, _chunkSize);
-        if (IsRsvpStyle)
-        {
-            _currentSlide = RsvpEngine.SlideIndexForWord(_document, wordIndex);
-        }
-        else
-        {
-            _style2CurrentLineIndex = LineIndexForWord(wordIndex);
-            Notify(nameof(Style2CurrentLineIndex), nameof(CurrentPositionIndex));
-        }
+        // Only the map changes with WPM / chunk (the slide ranges);
+        // the lines and phrases do not depend on them.
+        _tokenMap = RsvpEngine.BuildTokenMap(_sourceText, _wpm, _chunkSize);
         IsFinished = false;
         Notify(nameof(SlideCount), nameof(TotalWords), nameof(TotalDuration));
-        if (IsRsvpStyle)
-            ShowSlide(_currentSlide);
-        else
-            ShowLine(_style2CurrentLineIndex);
-        if (IsPlaying)
-            RestartPacing();
+        ReloadPlayerKeepingWord(wordIndex);
         UpdateReadingTime();
     }
 

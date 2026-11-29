@@ -290,6 +290,17 @@ Không mục nào phải đập đi xây lại. Bên mac kết luận giống h�
   test `WordPlayerTests` bằng đồng hồ/loa giả (timer nhảy từng slide/dòng,
   loa nhảy từng cụm, pause giữ đúng từ, seek, stale-ended bỏ qua, loa lỗi
   rơi về timer). Chưa nối vào ViewModel (bước 2/3 mới nối).
+  **ĐÃ LÀM bước 2–5 (29/11 ~22:36, 1 lần đẩy theo lệnh Manh "hoàn thiện đến
+  cuối, anh test 1 bản thôi" — các bước gộp chung 1 commit + 1 bản, không
+  tách commit từng bước như quy tắc mặc định):** nối cả 2 đường vào
+  `RsvpReaderViewModel` — adapter `DispatcherTimerClockAdapter` (timer)
+  + `SystemSpeechPlayerAdapter` (loa, SpeechEnded marshal về UI thread);
+  ViewModel chỉ còn theo con trỏ (`WordAdvanced` → `FollowWord`) và
+  không còn `AdvanceSlide` / `AdvanceLine` / `SpeakCurrentPhraseAsync`
+  / `OnSpeechEnded` / `RestartPacing` riêng; pause giữ đúng từ nên
+  resume đọc tiếp từ đúng từ đã dừng (bước 4 tự có nhờ con trỏ chung);
+  dọn code trùng (bước 5) trong cùng đợt. Public API của ViewModel
+  không đổi (SeekTo vẫn nhận chỉ số slide/dòng, các host không sửa).
 - **Lưu ý về "1 luồng audio liền mạch":** trên device (WinRT) giọng reader hiện là
   **1 utterance/cụm** (mỗi `SpeakAsync` là 1 lần tổng hợp + 1 stream MediaPlayer mới),
   không phải 1 stream liền cho cả bài — nhưng đó là cách duy nhất có vị trí trên

@@ -195,6 +195,25 @@ public sealed class WordPlayerTests
     }
 
     [Fact]
+    public void TimerPauseResumesExactWord()
+    {
+        var (player, clock, _) = Create();
+        player.Play();
+        for (var i = 0; i < 5; i++)
+            clock.FireTick();
+        Assert.Equal(5, player.CurrentWordIndex);
+
+        player.Pause();
+        Assert.Equal(5, player.CurrentWordIndex);
+
+        player.Play();
+        clock.FireTick();
+        // Resume continues from the stopped word — not from the
+        // slide start and not from word 0.
+        Assert.Equal(6, player.CurrentWordIndex);
+    }
+
+    [Fact]
     public void PlayAfterFinishRestartsFromStart()
     {
         var (player, clock, _) = Create();
