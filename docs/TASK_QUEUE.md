@@ -32,6 +32,7 @@
   đột `CHANGELOG.md` đã gỡ bằng cách gộp tay cả 2 phía; gỡ log + pin làm đợt sau). Case
   study `docs/AGENTS.md` §3 đã cập nhật theo kết quả test (trên nhánh). Chi tiết:
   `docs/UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md` (§6).
+- [ ] **Nhấp nháy icon phụ (flicker) — CHƯA SỬA, đang chẩn đoán** (Windows — TransPeek-Windows, Manh test bản nhánh #280 ở công ty 29/11): selection bị xoá (`altClear reason=gate`) rồi bắn lại cùng hash, icon ẩn/hiện ~1s/chu kỳ. Log 277/278/280 đều ghi foreground lúc gate sập là 1 cửa sổ TransPeek title `"WinUI Desktop"` — title mặc định nên không biết đúng cửa sổ nào. **Đang làm trên nhánh `feature/continuous-listen`:** `ForegroundWindowInfo()` (`App.xaml.cs`) giờ đối chiếu hwnd của TẤT CẢ cửa sổ app (panel, fastread, alticon, floaticon, indicator, settings, regionselect, toast) + kèm bản đồ hwnd vào dòng log, để lần test tới biết đúng cửa sổ nào cướp foreground; `AlternativeIconController` thêm `IconHwnd` (chụp lúc tạo, UI thread). Chỉ thêm log chẩn đoán, không đổi hành vi gate. Test bản nhánh #281: bôi text trong Read surface, xem icon phụ còn nháy không + copy dòng `[Flicker] altClear` gửi em.
 - [ ] **Doc UI/UX** (Windows — TransPeek-Windows): panel đã chốt + viết xong;
   các doc còn lại là bản nháp, cập nhật dần khi hoàn thiện hoặc Manh yêu cầu.
   `SETTINGS.md` và `SETTING_UX.md` CHƯA VIẾT.

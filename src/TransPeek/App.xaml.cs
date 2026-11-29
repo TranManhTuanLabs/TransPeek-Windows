@@ -114,9 +114,18 @@ public sealed partial class App : Application
     private AlternativeIconController? _altIconController;
     /// <summary>HWNDs for the alternative icon's foreground gate,
     /// captured on the UI thread at window creation (a WinUI Window
-    /// must not be touched from the monitor's background thread).</summary>
+    /// must not be touched from the monitor's background thread).
+    /// ForegroundWindowInfo() reads them to NAME the TransPeek window
+    /// that was foreground when the gate flapped (flicker log) — the
+    /// title alone cannot tell our windows apart ("WinUI Desktop").</summary>
     private IntPtr _panelHwnd;
     private IntPtr _fastReadWindowHwnd;
+    private IntPtr _triggerIconHwnd;
+    private IntPtr _speakerIndicatorHwnd;
+    private IntPtr _settingsWindowHwnd;
+    private IntPtr _regionSelectWindowHwnd;
+    private IntPtr _toastHwnd;
+    private IntPtr _altIconHwnd;
     private string _lastSelection = "";
     private DateTimeOffset _lastSelectionAt = DateTimeOffset.MinValue;
     private (int X, int Y) _lastPoint;
@@ -164,6 +173,7 @@ public sealed partial class App : Application
         NativeMethods.ShowWindow(hwnd, NativeMethods.SW_HIDE);
 
         _toast = new ToastWindow();
+        _toastHwnd = WinRT.Interop.WindowNative.GetWindowHandle(_toast);
         // Focus & Rest store (feature/focus-timer-decor): the engine
         // asks it whether the user is reading (a Fast Read window, a
         // panel-right read, or a click-to-listen session on the page —
@@ -193,6 +203,7 @@ public sealed partial class App : Application
         _panel = new TranslatePanelWindow(TranslateAsync, () => _ocrFlow!.RunOcrAsync(), ShowSettings, BuildShortcutEntries(), text => _ = OpenFastReadAsync(text), text => ShowFastReadWindow(text), _focusTimerStore);
         _panelHwnd = WinRT.Interop.WindowNative.GetWindowHandle(_panel);
         _triggerIcon = new TriggerIconWindow();
+        _triggerIconHwnd = WinRT.Interop.WindowNative.GetWindowHandle(_triggerIcon);
         _triggerIcon.OpenRequested += OnTriggerIconOpenRequested;
         _triggerIcon.FastReadRequested += () => _ = OpenFastReadFromSelectionAsync();
         _triggerIcon.SettingsRequested += ShowSettings;
@@ -232,6 +243,7 @@ public sealed partial class App : Application
         // speak; stopping is a no-op when no float session is active.
         RsvpReaderViewModel.SpeechStarting += StopFloatSession;
         _speakerIndicator = new SpeakerIndicatorWindow();
+        _speakerIndicatorHwnd = WinRT.Interop.WindowNative.GetWindowHandle(_speakerIndicator);
         _speakerIndicator.ToggleRequested += OnSpeakerIndicatorToggleRequested;
         // The indicator auto-hiding while paused (5s, no interaction)
         // ends the session silently (the speaker law, Manh 2026-11-26).
@@ -324,6 +336,7 @@ public sealed partial class App : Application
             OnAlternativeIconSpeakRequested,
             _uiQueue,
             ForegroundWindowInfo);
+        _altIconHwnd = _altIconController.IconHwnd;
         _altIconController.Start();
 
         // Hover-to-show (feature/block-text-detection): the dwell is
@@ -624,7 +637,10 @@ public sealed partial class App : Application
             if (title.Length > 40)
                 title = title.Substring(0, 40);
             // Role: which of OUR windows it is (only meaningful when the
-            // foreground process is TransPeek itself).
+            // foreground process is TransPeek itself). Every window we
+            // own is named — "WinUI Desktop" (the default WinUI title)
+            // cannot tell them apart, and an unnamed "other-transpeek"
+            // was all log 277/278/280 could say.
             var role = "";
             if (name == "TransPeek")
             {
@@ -632,15 +648,47 @@ public sealed partial class App : Application
                     role = " fastread";
                 else if (_panel is not null && fg == _panelHwnd)
                     role = " panel";
+                else if (_altIconController is not null && fg == _altIconHwnd)
+                    role = " alticon";
+                else if (_triggerIcon is not null && fg == _triggerIconHwnd)
+                    role = " floaticon";
+                else if (_speakerIndicator is not null && fg == _speakerIndicatorHwnd)
+                    role = " indicator";
+                else if (_settingsWindow is not null && fg == _settingsWindowHwnd)
+                    role = " settings";
+                else if (_regionSelectWindow is not null && fg == _regionSelectWindowHwnd)
+                    role = " regionselect";
+                else if (_toast is not null && fg == _toastHwnd)
+                    role = " toast";
                 else
                     role = " other-transpeek";
             }
-            return $"fg=0x{fg.ToInt64():X} pid={pid} {name} \"{title}\"{role}";
+            return $"fg=0x{fg.ToInt64():X} pid={pid} {name} \"{title}\"{role} {AppWindowHwnds()}";
         }
         catch
         {
             return "fg=?";
         }
+    }
+
+    /// <summary>HWND map of our own windows (non-zero only) for the
+    /// flicker log: when the role above says "other-transpeek", the map
+    /// lets the reader check the fg hwnd against every window we track
+    /// — a match means the role check missed it, no match means it is
+    /// a window we do not track. Plain field reads only (background
+    /// thread safe, same rule as ForegroundWindowInfo).</summary>
+    private string AppWindowHwnds()
+    {
+        var parts = new List<string>();
+        if (_panelHwnd != IntPtr.Zero) parts.Add($"panel=0x{_panelHwnd.ToInt64():X}");
+        if (_fastReadWindowHwnd != IntPtr.Zero) parts.Add($"fastread=0x{_fastReadWindowHwnd.ToInt64():X}");
+        if (_altIconHwnd != IntPtr.Zero) parts.Add($"alticon=0x{_altIconHwnd.ToInt64():X}");
+        if (_triggerIconHwnd != IntPtr.Zero) parts.Add($"floaticon=0x{_triggerIconHwnd.ToInt64():X}");
+        if (_speakerIndicatorHwnd != IntPtr.Zero) parts.Add($"indicator=0x{_speakerIndicatorHwnd.ToInt64():X}");
+        if (_settingsWindowHwnd != IntPtr.Zero) parts.Add($"settings=0x{_settingsWindowHwnd.ToInt64():X}");
+        if (_regionSelectWindowHwnd != IntPtr.Zero) parts.Add($"region=0x{_regionSelectWindowHwnd.ToInt64():X}");
+        if (_toastHwnd != IntPtr.Zero) parts.Add($"toast=0x{_toastHwnd.ToInt64():X}");
+        return "hwnds=" + string.Join(" ", parts);
     }
 
     /// <summary>Alternative icon hover = translate (mac §5). Full
@@ -1106,6 +1154,7 @@ public sealed partial class App : Application
         // Track the overlay while it is open so the trigger icon stays
         // out of it (see IsPointInsideOwnWindow).
         _regionSelectWindow = window;
+        _regionSelectWindowHwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         RegionSelection selection;
         try
         {
@@ -1115,6 +1164,7 @@ public sealed partial class App : Application
         finally
         {
             _regionSelectWindow = null;
+            _regionSelectWindowHwnd = IntPtr.Zero;
         }
         return selection;
     }
@@ -1244,6 +1294,7 @@ public sealed partial class App : Application
         if (_settingsWindow is null)
         {
             _settingsWindow = new SettingsWindow();
+            _settingsWindowHwnd = WinRT.Interop.WindowNative.GetWindowHandle(_settingsWindow);
             // App icon in the title bar / taskbar: same .ico as the tray.
             try { _settingsWindow.AppWindow.SetIcon(TrayIconService.EnsureIconFile()); }
             catch (Exception ex) { CrashLog.Write("SettingsWindow.SetIcon", ex); }
@@ -1253,7 +1304,11 @@ public sealed partial class App : Application
             // silently did nothing, so Settings never opened again after
             // the first close. Drop the reference so the next open builds
             // a fresh window.
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                _settingsWindowHwnd = IntPtr.Zero;
+            };
         }
         _settingsWindow.ShowSettings();
     }
