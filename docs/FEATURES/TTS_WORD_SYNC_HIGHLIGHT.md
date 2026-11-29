@@ -484,6 +484,39 @@ sau. (Đã sửa §7.1 + §7.3 theo đính chính này.)
 chỉnh tốc độ nằm trong chính driver TTS. (Đã đối chiếu: `_timer` chỉ có trong
 `RsvpReaderViewModel`, không có timer nào trên trang — xem §7.2.)
 
+### 7.10 Bốn lớp bảo vệ khi làm theo hướng SwiftRead (Manh 2026-11-29, từ chat mac)
+
+Hướng vẫn đúng, rủi ro THẤP chứ không phải không có — thấp là nhờ cách làm,
+không phải nhờ may mắn. Nói thẳng trước: câu "code cũ giữ nguyên, chỉ thêm lớp
+interface + map lên trên" là MỤC TIÊU thiết kế, không phải đảm bảo tự động.
+Có vài hàm hiện tại SẼ phải chạm vào, và đó đúng là chỗ dễ gãy. 4 lớp dưới đây
+áp dụng cả 2 bên; bên Windows làm theo khi tới lượt (mac đi trước, nhánh
+`feature/wordplayer-tokenize` sau reset tuần thứ Hai 2026-11-30 02:58; Windows
+tạo nhánh cùng tên sau khi mac ổn).
+
+1. **Nhánh riêng, main không đụng** — main giữ nguyên, xanh như hiện tại.
+   Không merge gì cho tới khi CI xanh trên nhánh + Manh test bản nhánh.
+2. **Thêm mới trước, đổi cũ sau, từng bước nhỏ** — xây `TokenIndexMap` +
+   `WordPlayer` thành code mới nằm cạnh đường cũ trước, rồi mới chuyển từng
+   đường cũ sang dùng nó, mỗi bước 1 commit riêng, kiểm tra từng bước.
+   Không viết lại 1 lần lớn.
+3. **Test + đối chiếu hành vi** — test hiện có phải xanh; thêm test hồi quy
+   cho map token (chỉ số token ↔ vị trí phải khớp 1-1, slide suy ra phải
+   giống slide hiện tại). Chỗ nào lệch là biết ngay.
+4. **Manh test bản nhánh trước khi merge** — có danh sách kiểm tra các tính
+   năng đang ngon (luật loa, 6 lớp highlight, scroll-hide, đọc từ vùng chọn,
+   reminder, panel, icon float...) để rà soát từng cái trên bản nhánh, cái
+   nào hỏng là thấy ngay, không merge.
+
+**Điểm chạm Windows (đối chiếu code thật, main `7ba38158`):**
+
+| Chỗ mac phải chạm | Tương đương Windows | Rủi ro nếu làm sai |
+|---|---|---|
+| `startPlayback()` — đổi if/else chọn clock sang đổi driver trên cùng con trỏ | `RsvpReaderViewModel.RestartPacing()` (`src/TransPeek/FastRead/RsvpReaderViewModel.cs:447`): `if (UsePhraseSpeech)` (450) chọn `SpeakCurrentPhraseAsync()` (456, giọng) hoặc `_timer` (460-461, WPM); `UsePhraseSpeech` (469) = loa bật + có speaker + `ProGate.WordSyncEnabled`; giọng xong thì `OnSpeechEnded` (563) → `AdvanceAfterSpeechEnded` (577) | Đổi driver mà con trỏ từ không chung thì giọng với timer lệch nhau; đường timer phải giữ nguyên cho đọc im lặng |
+| `RSVPEngine.tokenize` — slide + dòng Style 2 suy từ cùng 1 danh sách token | `RsvpEngine.Build()` (`src/TransPeek.Core/FastRead/RsvpEngine.cs:24`): `RsvpDocument.Words` + `Slides` (`RsvpSlide.StartWordIndex`) + `BuildLines` (157, ≤ 12 từ/dòng) + `BuildPhrases` (179, cap 20 từ); map `SlideIndexForWord` / `LineIndexForWord` / `PhraseIndexForWord` | `TokenIndexMap` mới mà suy slide/dòng khác cách tính hiện tại thì cách đọc lệch (sai slide, sai dòng Style 2) |
+| `handleWordRange` trên trang — đổi tra theo NSRange sang tra theo chỉ số token | **Windows CHƯA CÓ hàm này** — trên trang hiện chỉ ở mức đoạn văn, chưa có tra theo từ: `BlockTextHoverService.TryGetParagraph` (321: `RangeFromPoint` → `ExpandToEnclosingUnit(Paragraph)` → `GetBoundingRectangles`) + `TryGetBlockText` (277); `ContinuousListenController.TryGetParagraphAt` (164); `TextParagraph` (Text + Rect); `ContinuousListenChain` | Việc mới là CỘNG THÊM (tokenize đoạn bằng `RsvpEngine.SplitWords` + map chỉ số từ → rect qua UIA `GetBoundingRectangles` từng từ/dòng, app nào không cho rect từ thì rơi về rect đoạn). Đường probe đoạn hiện có KHÔNG được sửa — map mới mà lệch với probe thì highlight sai từ |
+| resume — đổi từ "đọc lại từ đầu slide" sang "đọc tiếp từ đúng từ đã dừng" | `RsvpReaderViewModel.SetPlaying(bool)` (396): đang tạm dừng thì `RestartPacing()` từ vị trí đang giữ (mức cụm/slide-dòng); đọc xong rồi thì đọc mới từ slide 0 / dòng 0. SwiftRead đổi thành đọc tiếp từ đúng từ đã dừng (`CurrentWordIndex`, xem §7.4) — đổi hành vi có chủ ý; `Restart()` (731) vẫn là "đọc lại từ đầu" | Resume sai điểm thì đọc lại từ đầu cụm/slide thay vì đúng từ — phải test rõ: tạm dừng giữa cụm rồi resume, đọc xong rồi bấm phát lại |
+
 ## Liên kết
 
 - Spec mac: repo `TranManhTuanLabs/TransPeek`,
