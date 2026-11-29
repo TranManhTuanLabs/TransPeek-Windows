@@ -239,6 +239,251 @@ audio read-along chưa tốt vì dấu phẩy ngắt nhịp.)
    bên mac — app nào không cho khung thì rơi về chỉ tô cả đoạn (như mac).
    Kế hoạch thử bên mac là research dùng chung, không copy sang Windows.
 
+## 7. Đánh giá SwiftRead — nối tiếp hay đập đi xây lại (Manh 2026-11-29)
+
+Nguồn: báo cáo SwiftRead (`docs/RESEARCH/tts-speechify-naturalreader/swiftread-apk-read-tts-report.md`
+§11.10, repo mac — research dùng chung, không copy sang Windows). Đánh giá theo **code Windows
+thật** (main `6dafbc2f` + nhánh `feature/continuous-listen` `ad7bf8cc`), từng mục trả lời
+**nối tiếp được hay phải đập đi xây lại + giữ cái gì, viết lại cái gì, file/hàm nào**.
+Đánh giá riêng 2 ngữ cảnh, không gộp: **(A) highlight trên trang (ngoài reader)** — không có
+timer WPM, giọng là đồng hồ; **(B) trong reader (Full/Lite/Nghỉ)** — có timer WPM (RSVP).
+Mục (6) bấm vào từ thì nhảy tới từ đó — **ĐÃ CHỐT không làm trong reader** (trong reader
+quét/tra từ luôn trong trình đọc được); mục 6 chỉ áp cho trên trang.
+
+### 7.1 Kết luận nhanh
+
+| Mục | Trên trang (A) | Trong reader (B) |
+|---|---|---|
+| (1) WordPlayer 1 interface + 2 driver | **TIẾP TỤC** | **TIẾP TỤC** |
+| (2) Part + timepoints | **KHÔNG ÁP DỤNG (on-device)** | **TIẾP TỤC** |
+| (4) Tokenize trước, map chỉ số token | **TIẾP TỤC** | **TIẾP TỤC** |
+| (5) Cloud hay on-device đều được | **TIẾP TỤC** | **TIẾP TỤC** |
+
+Không mục nào phải đập đi xây lại. Bên mac kết luận giống hệt (mac
+`docs/FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md` §7, commit `d68f8cc`).
+
+### 7.2 (1) WordPlayer — TIẾP TỤC cả 2 nơi
+
+**Trong reader (B) — TIẾP TỤC.** Hai driver đã có sẵn, chung 1 engine, chung 1 vị trí:
+- Engine: `RsvpReaderViewModel` (`src/TransPeek/FastRead/RsvpReaderViewModel.cs`) — 1 ViewModel
+  chung cho Full + Lite + Nghỉ, giữ vị trí đọc (slide/dòng/cụm hiện tại).
+- Driver TTS (giọng là đồng hồ): `RestartPacing()` chọn đường giọng khi `UsePhraseSpeech`
+  (loa bật + có speaker + `ProGate.WordSyncEnabled`) — `SpeakCurrentPhraseAsync()` đọc 1 cụm,
+  `OnSpeechEnded` → `AdvanceAfterSpeechEnded()` sang cụm tiếp theo, focus nhảy theo tới
+  slide/dòng chứa cụm đó (`SlideIndexForWord` / `LineIndexForWord`).
+- Driver visual (timer WPM): cùng `RestartPacing()` chọn đường timer khi loa tắt —
+  `_timer` theo `CurrentUnitDelay` (slide delay / line delay), vị trí vẫn là slide/dòng
+  hiện tại. Timer path "không bị động tới bởi sound path" (comment trong code) — đọc im
+  lặng giữ nguyên như hôm nay.
+- **Giữ:** `RsvpReaderViewModel` (engine + `RestartPacing` + chuyển cụm), `RsvpEngine`
+  (Words/Slides/Phrases, xem §7.4), `SystemSpeechService` (WinRT), luật 1 giọng
+  (`SpeechStarting` + `PauseAnyReading()`).
+- **Viết thêm (không viết lại):** 1 interface `WordPlayer` + 1 con trỏ từ
+  (`CurrentWordIndex`) mà cả 2 driver cùng cập nhật — hiện driver TTS cập nhật vị trí
+  ở mức **cụm** (cụm hiện tại → slide/dòng), driver timer ở mức **slide/dòng**; chưa
+  driver nào theo dõi từng từ. Style 1 (RSVP), Style 2 (Basic Reading) và cửa sổ Nghỉ
+  đã là 3 cách hiển thị cùng 1 vị trí đó — đúng pattern "3 chế độ, 1 vị trí".
+- **Lưu ý về "1 luồng audio liền mạch":** trên device (WinRT) giọng reader hiện là
+  **1 utterance/cụm** (mỗi `SpeakAsync` là 1 lần tổng hợp + 1 stream MediaPlayer mới),
+  không phải 1 stream liền cho cả bài — nhưng đó là cách duy nhất có vị trí trên
+  device (WinRT không có word-boundary callback, xem §3). Muốn 1 stream + con trỏ từ
+  chính xác thì phải dùng cloud (timepoints) — xem §7.3 và §7.5. Không ép 1 utterance
+  cho cả bài trên device (mất vị trí, lại phải ước lượng thời gian — spec §3 cấm).
+
+**Trên trang (A) — TIẾP TỤC.** Chưa có WordPlayer, nhưng các mảnh đã có sẵn:
+- Engine/position: `ContinuousListenChain` (`src/TransPeek.Core/ContinuousListen/`,
+  nhánh `feature/continuous-listen`) — pure, giữ đoạn vừa đọc (`CurrentParagraph`:
+  text + rect), ngôn ngữ, trạng thái active; `AcceptCandidate` / `IsNewParagraph` /
+  `CanChain` quyết định đoạn tiếp theo. Đây chính là mô hình vị trí của WordPlayer
+  ở mức đoạn — chỉ cần thêm con trỏ từ bên trong đoạn.
+- Driver TTS: `App.StartClickToListenAsync` + `_iconSpeech.SpeakAsync` (WinRT, 1
+  utterance cho text đã chọn/hover); `OnIconSpeechEnded` → `_listenChain.AdvanceAsync()`
+  probe UIA đoạn tiếp theo. Giọng đã là đồng hồ (không có timer WPM trên trang).
+- **Trên trang KHÔNG cần driver visual riêng** — driver visual chỉ để đọc im lặng
+  bằng timer WPM trong reader; trên trang giọng là đồng hồ duy nhất, chỉnh tốc độ
+  nằm trong chính driver TTS (xem §7.9).
+- **Tốc độ giọng trên trang vẫn chỉnh được** — "không có timer WPM" không có nghĩa
+  là không chỉnh được tốc độ: `SystemSpeechService.SpeakAsync` đặt `SpeakingRate`
+  theo `App.Settings.SpeechRate` (0.5–4.0, mặc định 1.0); `_iconSpeech` trên trang
+  dùng chung service này nên tốc độ đổi theo Settings → TTS → Default Speech Rate,
+  áp dụng từ utterance tiếp theo (mỗi đoạn là 1 utterance mới). Vì giọng là đồng hồ
+  nên đổi tốc độ thì cả giọng lẫn highlight đều chạy nhanh/chậm theo. Điểm khác
+  thật giữa 2 nơi là **đồng hồ dẫn dắt** (giọng vs timer WPM), không phải có/không
+  có chỉnh tốc độ — nên 2 ngữ cảnh vẫn đánh giá riêng, không gộp làm 1. Lưu ý
+  khác mac: Windows **chưa có panel nhanh chỉnh tốc độ trên indicator** (mac có
+  1x/1.2x/1.5x/2x trên indicator) — chỉ có Settings → TTS và SpeedSlider trong
+  reader; đó là thiếu sót UI, không phải thiếu khả năng.
+- **Giữ:** `ContinuousListenChain` (state + probe offsets [4,24,48,80]pt + `CanChain`),
+  `BlockTextHoverService` (probe UIA lấy đoạn + rect), `App` (chain flow +
+  `OnIconSpeechEnded`), `SystemSpeechService`.
+- **Viết thêm (không viết lại):** interface `WordPlayer` bọc chain + speech lại;
+  con trỏ từ trong đoạn đang đọc; **cửa sổ overlay** để vẽ highlight (chưa có trên
+  Windows — xem §1, bước 2): rect từ lấy qua UIA `GetBoundingRectangles()`.
+
+### 7.3 (2) Part + timepoints — trên trang KHÔNG ÁP DỤNG với TTS on-device hiện tại, trong reader TIẾP TỤC
+
+**Trên trang (A) — KHÔNG ÁP DỤNG với TTS on-device hiện tại** (giống mac —
+"không bao giờ" đã sửa thành "không áp dụng với on-device", xem §7.9). Chia part
+theo text thì làm được trên trang (đó là mục (4) — `BlockTextHoverService` đã lấy
+được đoạn/câu qua UIA, tokenize ra là có part); nhưng **prefetch + timepoints
+không có ý nghĩa với TTS on-device**: WinRT tổng hợp tức thì, local, miễn phí;
+vị trí từ đã có live qua UIA rects (Windows highlight theo câu vì WinRT không có
+callback từng từ — xem §3); prefetch thì cần cầm cả tài liệu trước, còn text trên
+trang chỉ khám phá dần từng block khi đọc (chain probe đoạn tiếp theo chỉ khi đoạn
+hiện tại đọc xong). Ép part + prefetch vào đây là đập đi xây lại mà không có lợi
+gì. Hình dạng đúng trên trang đã có sẵn: mỗi đoạn là 1 utterance riêng (chain đọc
+hết đoạn rồi probe đoạn tiếp) — đó chính là mức "part" của trên trang, chỉ là part
+được phát hiện live chứ không cắt trước. **Timepoints chỉ có ý nghĩa khi nào
+on-page dùng cloud** (chưa có trong kế hoạch — Pro cloud chỉ trong reader); lúc
+đó làm được dạng giới hạn (block hiện tại + block tiếp theo làm part), quyết riêng
+sau.
+
+**Trong reader (B) — TIẾP TỤC.** Text reader đã biết toàn bộ từ đầu (`LoadText`),
+nên cắt part được — và **part đã có sẵn: chính là cụm** (`RsvpPhrase`, xem §7.4):
+`RsvpEngine.BuildPhrases` cắt text thành cụm ≤ 20 từ, kết thúc ở cuối câu/mệnh đề/
+cuối đoạn, mỗi cụm mang `StartWordIndex` + `WordCount` — đúng định nghĩa part theo
+token của SwiftRead (mỗi part = 1 đơn vị audio + vị trí bắt đầu).
+- On-device (WinRT): **không cần** part + timepoints — WinRT không trả timepoints,
+  và utterance/cụm hiện tại đã cho vị trí ở mức cụm; tổng hợp trước cụm tiếp theo
+  trên device cũng không thêm gì (tổng hợp local nhanh, khoảng lặng giữa cụm đã là
+  pause tự nhiên).
+- Cloud (Azure): thêm 1 driver cloud **bên cạnh** đường WinRT hiện có — mỗi cụm
+  (hoặc vài cụm gộp) = 1 lần gọi Azure → audio + timepoints; phát audio tới đâu,
+  con trỏ từ chạy theo timepoints tới đó; tổng hợp trước 2–3 part sắp tới (xem
+  quy tắc chi phí §7.6).
+- **Giữ:** `BuildPhrases`, `_phrases`, `PhraseIndexForWord`, luồng chuyển cụm
+  (`SpeakCurrentPhraseAsync` → `AdvanceAfterSpeechEnded`).
+- **Viết thêm:** driver cloud (audio part + timepoints + prefetch 2–3 part) —
+  không sửa đường WinRT.
+
+### 7.4 (4) Tokenize trước, map chỉ số token — TIẾP TỤC cả 2 nơi
+
+**Trong reader (B) — TIẾP TỤC, đã có ~80%.** Reader đã tokenize toàn bộ text
+thành từ + map chỉ số từ ngay từ đầu — chỉ chưa gom thành 1 `TokenIndexMap`
+thống nhất:
+- Tokenize: `RsvpEngine.Build()` → `RsvpDocument.Words` (danh sách từ, có chỉ số);
+  `SplitParagraphs` / `SplitWords` tách theo whitespace (Core, đã unit-test).
+- Map từ → slide: `RsvpSlide.StartWordIndex` + `RsvpEngine.SlideIndexForWord(doc,
+  wordIndex)`. Map từ → cụm: `RsvpPhrase.StartWordIndex` + `WordCount`
+  (`BuildPhrases`, cap 20 từ). Map từ → dòng: `BuildLines` (dòng ≤ 12 từ) +
+  `LineIndexForWord` (ViewModel). Vị trí hiện tại đã tính bằng chỉ số từ:
+  `CurrentWordIndex` (slide đầu / từ trước dòng hiện tại), `PhraseIndexForWord`.
+- **Giữ:** toàn bộ tokenize + map trên (Words, Slides, Phrases, Lines, các hàm
+  `*IndexForWord`).
+- **Viết thêm:** gom các map rải rác thành 1 `TokenIndexMap` thống nhất
+  (từ ↔ cụm/câu ↔ dòng ↔ slide) để mọi tính năng (highlight, scroll tới từ,
+  seek tới từ, nhảy) đều nói chuyện bằng chỉ số token — không cần tokenize lại.
+
+**Trên trang (A) — TIẾP TỤC.** Đoạn trên trang hiện là 1 chuỗi text thô + 1 rect
+(`TextParagraph`: Text + Rect; `BlockTextHoverService.TryGetParagraph` lấy qua
+UIA `RangeFromPoint` + `ExpandToEnclosingUnit(Paragraph)` +
+`GetBoundingRectangles`), chưa tokenize, chưa map từ → rect.
+- **Giữ:** UIA probing (`TryGetParagraph`, `TryGetBlockText`), `TextParagraph`,
+  `ContinuousListenChain` (so sánh đoạn bằng text đã chuẩn hoá).
+- **Viết thêm:** tokenize đoạn thành từ (tái dùng kiểu tách whitespace của
+  `RsvpEngine.SplitWords`) + map chỉ số từ → rect (qua UIA
+  `GetBoundingRectangles` theo từng từ/dòng — app nào không cho rect từ thì
+  rơi về rect đoạn, như mac). Không sửa đường probe đoạn hiện có.
+
+### 7.5 (5) Cloud hay on-device đều được — TIẾP TỤC cả 2 nơi
+
+Pattern giữ nguyên, chỉ đổi nguồn timestamp. Trên Windows **chưa có
+abstraction TTS** (chỉ có `SystemSpeechService` WinRT trực tiếp — grep không
+thấy interface `I*Speech`/`I*Tts` nào), nhưng **pattern provider đã có sẵn
+2 lần** để làm theo: dịch có `ITranslationProvider` + `App.Providers`
+(`GoogleTranslateProvider`, `OpenAiCompatibleProvider`), OCR có `IOcrProvider`.
+- **Viết thêm:** 1 interface provider TTS (vd `ITtsProvider`) trả về audio +
+  timepoints (tuỳ chọn) — WinRT là implementation on-device (không có
+  timepoints → highlight theo cụm/câu, xem §3), Azure là implementation cloud
+  (audio + timepoints → highlight theo từ). `WordPlayer` nhận provider qua
+  dependency; chain (A) và reader (B) không đổi.
+- **Giữ:** `SystemSpeechService` (WinRT, on-device, không key), `WordPlayer`
+  (không biết provider nào đang chạy), chain + reader.
+- **Lưu ý riêng Windows (đã kiểm chứng bằng code):** WinRT
+  `SpeechSynthesizer` KHÔNG có word-boundary callback — `SystemSpeechService`
+  chỉ có `SpeechEnded` (từ `MediaPlayer.MediaEnded`), biết khi nào hết 1 lượt
+  đọc, không biết giọng đang ở từ nào. Nên on-device highlight theo cụm/câu
+  (slide/dòng) là baseline; highlight theo từ bắt buộc dùng cloud (timepoints).
+  Đúng như §3 đã chốt.
+- Pro gate: TTS word-sync + cloud TTS nằm trong nhóm Pro nội bộ (xem §5) —
+  đổi gate cần Manh chốt riêng, không tự khoá.
+
+### 7.6 Quy tắc chi phí cloud (BYOK — áp dụng cả 2 bên, ghi theo yêu cầu Manh 2026-11-29)
+
+- **Cloud TTS là Pro, BYOK** (bring-your-own-key): user nhập API key của họ.
+  **Azure tự tính và tự thu tiền user trực tiếp — app KHÔNG cần tính
+  token/phí** (app không bán API, không làm bảng giá, không ước lượng chi phí
+  trong app).
+- App chỉ cần: **chỗ nhập key** (lưu vào **Credential Locker** trên Windows —
+  KHÔNG lưu plain text; lưu ý: `OpenAiCompatibleProvider` hiện vẫn lưu key plain
+  text, đó là nợ đã ghi — key Azure phải vào Credential Locker ngay từ đầu),
+  **gọi API**, và **báo lỗi rõ** khi key sai / hết quota / mất mạng.
+- **Azure tính theo ký tự, không phải token như LLM.** Khi làm mục (2)
+  prefetch: **chỉ tổng hợp trước 2–3 part sắp tới, đừng tổng hợp cả cuốn sách
+  1 lúc** — user mới nghe 1 trang mà app đã tổng hợp hết thì phí tiền của họ.
+  (Bên mac ghi cùng quy tắc này vào §7 của họ; key bên mac lưu Keychain.)
+
+### 7.7 Đính chính — 2 tiền đề ban đầu (giống bên mac, kiểm chứng lại bằng code Windows)
+
+- **(a) Lỗi "Full đọc ngắt từng từ" — KHÔNG CÓ trên Windows** (không phải
+  "đã hết" mà là chưa từng có kiểu đó). Reader Windows đọc theo **cụm**
+  ngay từ đầu (`BuildPhrases`, 1 utterance/cụm, cap 20 từ) — không có
+  utterance/từ nên không có ngắt từng từ. Nhưng cũng cần nói rõ: Windows
+  **chưa có "1 utterance liền mạch" cho cả bài** như Option B bên mac
+  (1 utterance từ 21/11) — Windows là 1 utterance/cụm, giữa cụm có 1 lần
+  tổng hợp mới. Đó là thiết kế hiện tại (pause tự nhiên ở cuối câu/mệnh đề),
+  không phải bug — chỉ khi làm WordPlayer + cloud mới bàn tới 1 stream/part.
+- **(b) Word-sync trong reader chỉ ở mức SLIDE/DÒNG, chưa tới mức từ.**
+  Focus nhảy theo cụm → slide/dòng (`ShowSlide(SlideIndexForWord(...))` /
+  `ShowLine(LineIndexForWord(...))`); highlight hiện tại chỉ có
+  `HighlightCurrentLine` (tô dòng hiện tại, toggle, mặc định tắt) + ORP pivot
+  (ký tự giữa, cam `#F6861F`). Highlight 6 lớp (§2) mới là spec + doc
+  (`HIGHLIGHT_COLORS_UX_SPEC.md`), chưa có code vẽ trong reader. Muốn con trỏ
+  từ chạy trong reader thì **view phải render thêm từ hiện tại** (giống mac)
+  — đó là việc của bước vẽ, không phải của engine.
+
+### 7.8 Thứ tự làm (đề xuất, theo hướng mac)
+
+1. **(1) WordPlayer + (4) Tokenize/Map token trước** (nền móng) — bọc 2 driver
+   hiện có dưới 1 interface + 1 con trỏ từ, gom map token thành `TokenIndexMap`.
+2. **(5) Provider cloud khi tới Pro** — thêm `ITtsProvider` + Azure (BYOK,
+   Credential Locker), WinRT giữ làm on-device.
+3. **(2) Part + timepoints chỉ trong reader khi có cloud** — driver cloud
+   dùng cụm làm part, prefetch 2–3 part. Trên trang không áp dụng với
+   on-device (xem §7.3, §7.9).
+4. Overlay highlight trên trang (bước 2) đi sau WordPlayer — vẽ rect từ qua UIA.
+
+### 7.9 Đính chính (Manh 2026-11-29, từ chat TTS — đã ghi vào §7 mac, commit 4209b170 + ef8c7dd1; đã đối chiếu với code Windows)
+
+**Đính chính 1 — "trên trang không có timer WPM" KHÔNG có nghĩa là trên trang
+không chỉnh được tốc độ đọc.** Trên trang không có timer WPM kiểu RSVP (đồng hồ
+đếm từ để nhảy slide), nhưng tốc độ giọng vẫn chỉnh được. Bên mac qua panel nhanh
+trên indicator (1x/1.2x/1.5x/2x) và Settings → TTS; bên Windows áp nguyên tắc
+tương tự với cơ chế native của mình: `App.Settings.SpeechRate` (Settings → TTS →
+Default Speech Rate, 0.5–4.0) → `SystemSpeechService.SpeakAsync` đặt
+`SpeakingRate` — `_iconSpeech` trên trang dùng chung service nên tốc độ đổi theo,
+áp dụng từ utterance tiếp theo. Windows chưa có panel nhanh trên indicator (xem
+§7.2) — đó là thiếu sót UI, không phải thiếu khả năng. Vì giọng là đồng hồ nên
+đổi tốc độ giọng thì cả giọng lẫn highlight đều chạy nhanh/chậm theo. Điểm khác
+thật giữa 2 nơi là **đồng hồ dẫn dắt** (giọng vs timer WPM), không phải có/không
+có chỉnh tốc độ — nên 2 ngữ cảnh vẫn đánh giá riêng, không gộp làm 1.
+
+**Đính chính 2 — mục (2) trên trang: "không bao giờ" sửa thành "KHÔNG ÁP DỤNG
+với TTS on-device hiện tại".** Trên trang app vẫn lấy được block/câu/cụm/đoạn qua
+UIA (chia part theo text thì làm được — đó là mục (4)); nhưng prefetch +
+timepoints không có ý nghĩa với TTS on-device (tổng hợp tức thì, miễn phí, vị trí
+từ đã có live — mac qua `willSpeakRange`, Windows highlight theo câu vì WinRT
+không có callback từng từ; prefetch cần cầm cả tài liệu trước, còn text trên
+trang chỉ khám phá dần từng block khi đọc). Timepoints chỉ có ý nghĩa khi nào
+on-page dùng cloud (chưa có trong kế hoạch — Pro cloud chỉ trong reader); lúc đó
+làm được dạng giới hạn (block hiện tại + block tiếp theo làm part), quyết riêng
+sau. (Đã sửa §7.1 + §7.3 theo đính chính này.)
+
+**Kèm theo: trên trang KHÔNG cần driver visual riêng** — driver visual chỉ để
+đọc im lặng bằng timer WPM trong reader; trên trang giọng là đồng hồ duy nhất,
+chỉnh tốc độ nằm trong chính driver TTS. (Đã đối chiếu: `_timer` chỉ có trong
+`RsvpReaderViewModel`, không có timer nào trên trang — xem §7.2.)
+
 ## Liên kết
 
 - Spec mac: repo `TranManhTuanLabs/TransPeek`,

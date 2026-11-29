@@ -40,8 +40,7 @@ internal static class WindowHelpers
     /// must not yank focus out of the app the user is translating in).
     /// SWP_NOACTIVATE is what makes this true: without it SetWindowPos
     /// activates the window on every show — the alt icon took foreground
-    /// and its own gate hid it again (flicker, log 281), and the panel
-    /// stole focus on show (same root cause, Manh 2026-11-29).</summary>
+    /// and its own gate hid it again (giật, log 281).</summary>
     public static void ShowWithoutActivation(Window window)
     {
         var hwnd = WindowNative.GetWindowHandle(window);

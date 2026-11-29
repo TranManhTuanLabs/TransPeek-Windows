@@ -470,7 +470,8 @@ public sealed partial class FastReadWindow : Window
         AfterTextBlock.LineHeight = contextSize * 1.5;
         BeforeTextBlock.Text = string.Join(" ", context.Words.Take(context.CurrentStart));
         AfterTextBlock.Text = string.Join(" ", context.Words.Skip(context.CurrentStart + context.CurrentCount));
-        BeforeTextBlock.Visibility = Visibility.Visible;
+        // Focus 2 keeps only the after-text below (Manh 2026-11-29).
+        BeforeTextBlock.Visibility = _viewModel.IsFocus2 ? Visibility.Collapsed : Visibility.Visible;
         AfterTextBlock.Visibility = Visibility.Visible;
     }
 

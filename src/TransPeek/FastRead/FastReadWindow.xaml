@@ -12,10 +12,12 @@
          reader window (RSVPView.swift, round 7): one word at a time at
          a fixed ORP pivot (middle char, orange #F6861F), context
          +/-150 words on pause, WPM 275 default, chunk 1-6.
-         Two reading styles (feature/fastread-speaker-style2, mac
-         parity): Style 1 "RSVP Focus" (this layout, default) and
-         Style 2 "Basic Reading" (a scrollable page — Style2ReadingView
-         in the same cell as the reading grid, one replaces the other).
+         Three reading styles (feature/fastread-speaker-style2, mac
+         parity): "RSVP Focus 1" (this layout, default — focus +
+         around text above and below), "RSVP Focus 2" (focus + only
+         the after-text below) and "Basic Reading" (a scrollable page —
+         Style2ReadingView in the same cell as the reading grid, one
+         replaces the other).
          The speaker button (sound on/off for the read, with a voice
          panel on hover) sits left of Play in the transport; the
          voice panel is an in-tree overlay above the transport, NOT a
@@ -71,7 +73,8 @@
                                 </ComboBox>
                                 <TextBlock Text="Reading Style" FontSize="14" FontWeight="SemiBold" />
                                 <ComboBox x:Name="ReadingStyleCombo" SelectionChanged="OnReadingStyleChanged" HorizontalAlignment="Stretch">
-                                    <ComboBoxItem Content="RSVP Focus" Tag="RsvpFocus" />
+                                    <ComboBoxItem Content="RSVP Focus 1" Tag="RsvpFocus" />
+                                    <ComboBoxItem Content="RSVP Focus 2" Tag="RsvpFocus2" />
                                     <ComboBoxItem Content="Basic Reading" Tag="BasicReading" />
                                 </ComboBox>
                                 <ToggleSwitch x:Name="HighlightToggle" Header="Highlight current line"
