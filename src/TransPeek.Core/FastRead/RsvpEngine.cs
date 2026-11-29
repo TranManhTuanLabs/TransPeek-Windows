@@ -156,16 +156,13 @@ public static class RsvpEngine
     /// window width); matching visual lines is a later refinement.</summary>
     public static IReadOnlyList<string> BuildLines(string? text, int maxWordsPerLine = 12)
     {
-        var lines = new List<string>();
-        foreach (var paragraph in SplitParagraphs(text))
-        {
-            for (var i = 0; i < paragraph.Count; i += maxWordsPerLine)
-            {
-                var count = Math.Min(maxWordsPerLine, paragraph.Count - i);
-                lines.Add(string.Join(" ", paragraph.GetRange(i, count)));
-            }
-        }
-        return lines;
+        var paragraphs = SplitParagraphs(text);
+        var words = paragraphs.SelectMany(p => p).ToList();
+        // The line texts come from the same ranges the token map uses,
+        // so the two can never drift apart (one rule, one place).
+        return BuildLineRanges(paragraphs, maxWordsPerLine)
+            .Select(r => string.Join(" ", words.GetRange(r.StartWordIndex, r.WordCount)))
+            .ToList();
     }
 
     /// <summary>Split text into speakable phrases for continuous
@@ -263,6 +260,65 @@ public static class RsvpEngine
                 return i;
         }
         return document.Slides.Count - 1;
+    }
+
+    /// <summary>Build the unified token map for a text: the same words
+    /// / slides / phrases / lines the old builders produce, plus the
+    /// sentence ranges (which had no builder of their own) — all from
+    /// one tokenization, so the map agrees with every old map by
+    /// construction. Defaults match the view model's BuildLines /
+    /// BuildPhrases calls (12 words per line, 20 per phrase).</summary>
+    public static TokenIndexMap BuildTokenMap(string? text, int wpm, int chunkSize)
+    {
+        var document = Build(text, wpm, chunkSize);
+        var phrases = BuildPhrases(text);
+        var paragraphs = SplitParagraphs(text);
+        return new TokenIndexMap(
+            document.Words,
+            document.Slides.Select(s => new TokenRange(s.StartWordIndex, s.Words.Count)).ToList(),
+            phrases.Select(p => new TokenRange(p.StartWordIndex, p.WordCount)).ToList(),
+            BuildLineRanges(paragraphs),
+            BuildSentenceRanges(paragraphs));
+    }
+
+    /// <summary>Word ranges of the Style 2 lines: each paragraph cut
+    /// into lines of at most maxWordsPerLine words (the single
+    /// implementation — BuildLines and the token map both use it).</summary>
+    private static IReadOnlyList<TokenRange> BuildLineRanges(List<List<string>> paragraphs, int maxWordsPerLine = 12)
+    {
+        maxWordsPerLine = Math.Max(1, maxWordsPerLine);
+        var ranges = new List<TokenRange>();
+        var index = 0;
+        foreach (var paragraph in paragraphs)
+        {
+            for (var i = 0; i < paragraph.Count; i += maxWordsPerLine)
+                ranges.Add(new TokenRange(index + i, Math.Min(maxWordsPerLine, paragraph.Count - i)));
+            index += paragraph.Count;
+        }
+        return ranges;
+    }
+
+    /// <summary>Word ranges of the sentences: a sentence ends at a
+    /// sentence-ending word (. ? !) or at the paragraph end (a
+    /// paragraph with no trailing punctuation is still one sentence,
+    /// never merged into the next paragraph).</summary>
+    private static IReadOnlyList<TokenRange> BuildSentenceRanges(List<List<string>> paragraphs)
+    {
+        var ranges = new List<TokenRange>();
+        var index = 0;
+        foreach (var paragraph in paragraphs)
+        {
+            var start = index;
+            for (var i = 0; i < paragraph.Count; i++, index++)
+            {
+                if (EndsSentence(paragraph[i]) || i == paragraph.Count - 1)
+                {
+                    ranges.Add(new TokenRange(start, index - start + 1));
+                    start = index + 1;
+                }
+            }
+        }
+        return ranges;
     }
 
     private static List<List<string>> SplitParagraphs(string? text)

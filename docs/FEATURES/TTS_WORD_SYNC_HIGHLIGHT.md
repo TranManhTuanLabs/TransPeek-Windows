@@ -373,6 +373,13 @@ thống nhất:
 - **Viết thêm:** gom các map rải rác thành 1 `TokenIndexMap` thống nhất
   (từ ↔ cụm/câu ↔ dòng ↔ slide) để mọi tính năng (highlight, scroll tới từ,
   seek tới từ, nhảy) đều nói chuyện bằng chỉ số token — không cần tokenize lại.
+  **ĐÃ LÀM (Windows, nhánh `feature/wordplayer-tokenize`, 29/11 — Manh bảo làm
+  luôn, không đợi mac):** `TokenIndexMap` mới (`src/TransPeek.Core/FastRead/
+  TokenIndexMap.cs`, + `RsvpEngine.BuildTokenMap`) gom Words/Slides/Phrases/
+  Lines/Sentences + 4 hàm `*IndexForWord` + 4 hàm `*Range`; `BuildLines` nay
+  dùng chung `BuildLineRanges` với map (1 quy tắc, 1 chỗ) — hành vi cũ không
+  đổi; test hồi quy `TokenIndexMapTests` khớp map cũ 1-1. Chưa có code nào
+  dùng map (WordPlayer mới nối vào sau, cùng nhánh).
 
 **Trên trang (A) — TIẾP TỤC.** Đoạn trên trang hiện là 1 chuỗi text thô + 1 rect
 (`TextParagraph`: Text + Rect; `BlockTextHoverService.TryGetParagraph` lấy qua
@@ -452,6 +459,10 @@ thấy interface `I*Speech`/`I*Tts` nào), nhưng **pattern provider đã có s�
    dùng cụm làm part, prefetch 2–3 part. Trên trang không áp dụng với
    on-device (xem §7.3, §7.9).
 4. Overlay highlight trên trang (bước 2) đi sau WordPlayer — vẽ rect từ qua UIA.
+   **Nhánh (Manh 29/11 21:45):** tokenize/map + WordPlayer xong trên nhánh
+   `feature/wordplayer-tokenize` rồi gộp về main trước; highlight (từ/câu/cụm/
+   đoạn, trong reader + trên trang) làm trên 1 nhánh RIÊNG sau đó, không gộp
+   chung vào nhánh wordplayer.
 
 ### 7.9 Đính chính (Manh 2026-11-29, từ chat TTS — đã ghi vào §7 mac, commit 4209b170 + ef8c7dd1; đã đối chiếu với code Windows)
 
