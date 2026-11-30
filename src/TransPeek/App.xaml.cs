@@ -23,6 +23,7 @@ using TransPeek.Core.ContinuousListen;
 using TransPeek.Core.Dictionary;
 using TransPeek.Core.Ocr;
 using TransPeek.Core.Settings;
+using TransPeek.Core.TextSelection;
 using TransPeek.Core.Translation;
 using TransPeek.FastRead;
 using TransPeek.FocusTimer;
@@ -90,6 +91,19 @@ public sealed partial class App : Application
     /// for the same text pauses/resumes it; a different text stops
     /// it and starts a new session from the top.</summary>
     private string? _floatSessionText;
+    /// <summary>Esc stops the click-to-listen session (Manh 2026-11-30,
+    /// mirror of mac SpeakEscapeShortcut): the process id of the app
+    /// being read, recorded when the session starts. Null when no
+    /// session is live — Esc then has nothing to stop.</summary>
+    private int? _speakingProcessId;
+    /// <summary>Epoch for the Esc hook (same reason as the panel's
+    /// _epoch): an Esc pressed before a new session started must not
+    /// stop that new session.</summary>
+    private int _speakSessionEpoch;
+    /// <summary>Low-level Esc hook for the speak session (reuses the
+    /// panel's EscapeKeyMonitor): installed only while a session is
+    /// live, removed when it ends.</summary>
+    private EscapeKeyMonitor? _speakEscapeMonitor;
     /// <summary>Continuous listen (chaining, Manh 2026-11-27): after
     /// the click-to-listen first chunk ends, keep reading the page.
     /// Created once at startup (after _iconSpeech); App starts it
@@ -254,6 +268,20 @@ public sealed partial class App : Application
             StopFloatSession();
             _focusTimerStore?.ClickToListenEnded();
         };
+        // Esc stops the click-to-listen session (Manh 2026-11-30,
+        // mirror of mac SpeakEscapeShortcut): the hook is only armed
+        // while a session is live, and Esc only counts when the app
+        // being read is the one on top. The hook never swallows the
+        // key — Esc still reaches the app (same as the panel's monitor).
+        _speakEscapeMonitor = new EscapeKeyMonitor(
+            _uiQueue,
+            isActive: IsSpeakEscapeActive,
+            getEpoch: () => _speakSessionEpoch,
+            onEscape: epoch =>
+            {
+                if (epoch == _speakSessionEpoch)
+                    StopFloatSession();
+            });
         // A panel session starting replaces a float session — only
         // one TTS session runs at a time. (No `?.` + `+=` here:
         // null-conditional assignment needs C# 14, the project
@@ -818,6 +846,8 @@ public sealed partial class App : Application
     {
         var sessionText = _floatSessionText;
         _floatSessionText = null;
+        _speakEscapeMonitor?.Stop();
+        _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
         if (sessionText is not null && string.Equals(_lastSelection, sessionText, StringComparison.Ordinal))
             _triggerIcon?.HideIcon();
@@ -868,10 +898,19 @@ public sealed partial class App : Application
         if (!started)
         {
             _floatSessionText = null;
+            _speakEscapeMonitor?.Stop();
+            _speakingProcessId = null;
             _speakerIndicator?.HideIndicator();
             return;
         }
         _floatSessionText = text;
+        // Esc stops this session (Manh 2026-11-30): record the app
+        // being read — the foreground app right now (the float icon
+        // never activates, so it is still the app the text came
+        // from) — and arm the hook for the rest of the session.
+        _speakingProcessId = ForegroundProcessId();
+        _speakSessionEpoch++;
+        _speakEscapeMonitor?.Start();
         // Continuous listen (chaining, Manh 2026-11-27): when the
         // paragraph captured at selection/hover time matches the text
         // just spoken, start a chain from it — when this chunk ends,
@@ -935,8 +974,32 @@ public sealed partial class App : Application
         _listenChain?.Cancel();
         _iconSpeech.Stop();
         _floatSessionText = null;
+        _speakEscapeMonitor?.Stop();
+        _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
     }
+
+    /// <summary>Process id of the foreground window right now (0 when
+    /// there is none). The Esc decision compares it with the speaking
+    /// app's id — a dialog of the same app still counts as that app.</summary>
+    private static int ForegroundProcessId()
+    {
+        var fg = NativeMethods.GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+            return 0;
+        NativeMethods.GetWindowThreadProcessId(fg, out var pid);
+        return (int)pid;
+    }
+
+    /// <summary>Whether Esc stops the click-to-listen session right
+    /// now (the hook's isActive, re-checked on the UI thread): the
+    /// session is live and the speaking app is the one on top.</summary>
+    private bool IsSpeakEscapeActive() =>
+        SpeakEscapeShortcut.ShouldStop(
+            _floatSessionText is not null,
+            _speakingProcessId,
+            ForegroundProcessId(),
+            Environment.ProcessId);
 
     /// <summary>Pause any read that is playing (Full window, panel
     /// Lite, Rest window) without clearing it — the user resumes with
