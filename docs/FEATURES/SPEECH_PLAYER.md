@@ -10,11 +10,19 @@ Luật chung theo mac (repo TransPeek) — theo hành vi Speechify + NaturalRead
 - **Đang phát → bấm loa = pause**, giữ nguyên vị trí từ/câu đang dừng.
 - **Đang pause → bấm loa = resume** đúng chỗ dừng (không phát lại từ đầu).
 - **Hết unit → stop tự động**: reset vị trí về đầu, gỡ highlight, ẩn indicator loa.
-- **KHÔNG có cách dừng giữa chừng** (không nút Stop, không Esc — Manh chốt bỏ Esc 26/11): pause thì cứ kệ; khi indicator tự ẩn theo luật thường thì phiên kết thúc lặng lẽ (xem mục indicator bên dưới).
+- **Dừng giữa chừng = Esc** (CHỐT 30/11, thay luật cũ "không Esc" 26/11 — xem mục "Phím Esc" bên dưới): Esc dừng speak + ẩn indicator luôn, cả lúc đang phát lẫn pause. Không có nút Stop riêng. Pause thì cứ kệ; khi indicator tự ẩn theo luật thường thì phiên kết thúc lặng lẽ (xem mục indicator bên dưới).
 - **Pause thì GIỮ NGUYÊN highlight** ở từ đang dừng (không gỡ như NaturalReader) — để user thấy đang dừng ở đâu, resume nhìn rõ.
 - **Pause kết thúc khi indicator tự ẩn**: không có timeout riêng kiểu "sau 1 phút tự stop" — pause kéo dài được bao lâu tùy indicator còn hiện (hover vào indicator thì timer tạm dừng, resume lúc nào cũng được trong lúc đó); indicator tự ẩn sau 5s không tương tác thì phiên kết thúc lặng lẽ. (Luật cũ "pause vô thời hạn" bỏ 26/11 — vì indicator phải có đường tự ẩn, nếu không sẽ kẹt.)
 - **Play mới thay play cũ**: bấm loa unit khác trong lúc đang phát/pause thì dừng cái cũ (kèm indicator cũ), phát unit mới từ đầu (auto-detect ON: hover block khác + click; OFF: select text mới + click). Bấm lại đúng unit đang pause thì resume. Chỉ bấm loa mới mới hủy phiên cũ — select/hover text mới chỉ hiện icon float mới, phiên cũ vẫn chạy (không chồng tiếng vì chỉ có 1 phiên tại 1 thời điểm).
 - Nút loa panel ở trong ô text — overlay góc dưới-phải, Margin `0,0,6,8` (đã chuyển vào trong như input, #157). Tooltip "Listen to source text" / "Listen to translation".
+
+### Phím Esc dừng phiên nghe trên app khác (CHỐT 30/11/2026, theo main mac)
+
+- **Esc = dừng speak + ẩn indicator luôn**, cả lúc đang phát lẫn lúc pause. Esc nghĩa chung là "cho biến đi", khớp luật sẵn "indicator ẩn = phiên kết thúc lặng lẽ". Pause đã có sẵn bằng cách bấm vào indicator, nên Esc không cần làm pause.
+- **KHÔNG có phím Space để play/pause** khi đang speak ở app khác: Space thuộc về app đang đọc (cuộn/chèn chữ), tranh nhau gây loạn/trùng.
+- **Chỉ nhận Esc khi đúng app đang đọc đang ở trên cùng.** Esc ở app khác (không phải app đang đọc) không làm gì. Esc trong cửa sổ Read vẫn đóng cửa sổ như cũ; Esc trong panel không dừng phiên nghe (nó vẫn đóng panel như cũ — hành vi panel có sẵn, không đổi trong đợt này).
+- **Phạm vi:** chỉ áp cho click-to-listen trên app khác (icon float / alternative icon — cả 2 dùng chung 1 phiên nên Esc gắn vào phiên là bao cả 2). Loa panel và loa Read không thuộc luật này.
+- **Cách làm Windows:** app đang đọc CHƯA được ghi lại ở đâu nên phải ghi lúc bắt đầu speak — `StartClickToListenAsync` ghi PID của app đang ở trên cùng lúc đó (icon không cướp foreground nên lúc đó vẫn là app đang đọc); so bằng PID, không so HWND (dialog của cùng app vẫn tính). Hàm thuần `SpeakEscapeShortcut.ShouldStop` trong Core (test được, 6 test) + dùng lại `EscapeKeyMonitor` có sẵn (hook `WH_KEYBOARD_LL`, không nuốt phím — Esc vẫn tới app đang đọc); hook chỉ cài trong lúc session live, gỡ khi session hết.
 
 ### Indicator loa — phần tử nổi RIÊNG, tách khỏi icon float (CHỐT 26/11 23:59)
 
