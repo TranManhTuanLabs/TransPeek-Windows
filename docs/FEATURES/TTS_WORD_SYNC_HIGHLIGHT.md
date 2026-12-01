@@ -238,6 +238,12 @@ audio read-along chưa tốt vì dấu phẩy ngắt nhịp.)
    `TextPattern.GetBoundingRectangles()` (UIA) thay cho `AXBoundsForRange`
    bên mac — app nào không cho khung thì rơi về chỉ tô cả đoạn (như mac).
    Kế hoạch thử bên mac là research dùng chung, không copy sang Windows.
+9. **Tự cuộn trang theo giọng (auto-scroll)** — để sau (Manh 2026-12-01,
+   ghi chú dùng chung 2 repo): đọc tới đoạn nằm ngoài màn hình thì tự
+   cuộn trang để highlight không trôi khỏi tầm nhìn. Chưa tìm khả năng
+   làm (UIA `ScrollIntoView`? cuộn theo khung đoạn?) và chưa quyết có nên
+   làm không (rủi ro giật / cướp cuộn của user). Ghi chú bên mac:
+   `docs/RESEARCH/tts-speechify-naturalreader/step2-trial-plan.md` §1/§6.
 
 ## 7. Đánh giá SwiftRead — nối tiếp hay đập đi xây lại (Manh 2026-11-29)
 
