@@ -4,7 +4,8 @@
 > "Highlight colors" trong Settings và chưa có overlay highlight trên
 > trang (bước 2). Doc này định nghĩa màu + luật hiển thị cho cả mặt đọc
 > (Full / Lite / Nghỉ — xem `FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md`) lẫn
-> overlay trên trang khi bước 2 làm.
+> overlay trên trang khi bước 2 làm. Hướng triển khai + giới hạn cho 2
+> use case (mặt đọc / app khác) đã chốt ở §8 sau spike 30/11.
 >
 > Mirror spec mac `docs/UI/UX_DESIGN/HIGHLIGHT_COLORS_UX_SPEC.md`
 > (repo `TranManhTuanLabs/TransPeek`, main). Màu đã chốt 2026-11-27
@@ -186,24 +187,89 @@ là spec cho overlay bước 2 + mặt đọc — chưa làm.
 - **Màu highlight cố định, không đổi theo dark/light.** Icon float theo
   dark/light system cũng chưa làm (xem `FEATURES/FLOAT_ICON.md`) — 2
   việc khác nhau, không gộp.
-- **WinRT không có word-boundary callback** nên highlight theo từ trên
-  mặt đọc / trên trang cần spike cloud TTS speech marks trước khi chốt
-  (xem `../../FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md` §3, §6) — doc này
-  chỉ định nghĩa màu + luật hiển thị, không hứa cơ chế từ.
+- **WinRT không có word-boundary callback** nên highlight theo từ
+  không chạy từng từ một trên TTS on-device: từ được tô là từ con trỏ
+  WordPlayer đang chỉ (từ đầu của unit hiện tại). Chạy từng từ thật
+  cần cloud TTS speech marks (sau này). Cơ chế vẽ đã chốt sau spike
+  30/11 — xem §8 (mặt đọc: `TextHighlighter` native; trên trang:
+  overlay + UIA).
 
 ## 7. Chưa làm / làm sau
 
 - **Overlay highlight trên trang (bước 2: đọc nối tiếp + chaining)** —
-  chưa làm trên Windows. Khi làm: chaining qua `SpeechEnded` (hết 1
-  block → hit-test UIA 1 điểm ngay dưới khung block vừa đọc để tìm
-  block tiếp theo, như Model A bên mac); khung từ/câu/cụm lấy qua
-  `GetBoundingRectangles()`; app không cho khung thì rơi về chỉ tô cả
-  đoạn. Kế hoạch thử bên mac là research dùng chung trong repo mac
+  chưa làm trên Windows. Hướng triển khai + giới hạn đã chốt ở §8:
+  overlay trong suốt + UIA `GetBoundingRectangles()`; word là thử
+  nghiệm (phụ thuộc app có cho khung từ không), câu/cụm/block làm
+  bình thường. Khi làm: chaining qua `SpeechEnded` (hết 1 block →
+  hit-test UIA 1 điểm ngay dưới khung block vừa đọc để tìm block tiếp
+  theo, như Model A bên mac). Kế hoạch thử bên mac là research dùng
+  chung trong repo mac
   (`docs/RESEARCH/tts-speechify-naturalreader/step2-trial-plan.md`),
   không copy sang Windows.
 - **Mục "Highlight colors" trong Settings** — chưa có UI; làm cùng đợt
   với overlay / word-sync, sau nhánh `feature/shared-read-focus`
   (xem `../../FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md` §6).
+
+## 8. Hướng triển khai — 2 use case (Windows, spike 30/11)
+
+Có 2 trường hợp highlight, cơ chế khác nhau hoàn toàn.
+
+### 8.1. Mặt đọc — Full / Lite / Nghỉ (trong app mình)
+
+- **Cơ chế: `TextHighlighter` native** (`Microsoft.UI.Xaml.Documents.TextHighlighter`,
+  Windows App SDK 1.8, đã xác minh trên Microsoft Learn 30/11): gắn vào
+  `TextBlock.TextHighlighters`, 1 range `TextRange{StartIndex, Length}`
+  cho unit đang đọc. Không đo rect, không Border overlay, không đổi
+  control. Nó tự xử lý wrap và tự đi theo `TranslateTransform` (cái dịch
+  pivot của Style 1); đổi từ chỉ cần thay 1 range.
+- **4 lớp fill (Word / Sentence / Paragraph / Block):** mỗi lớp 1
+  `TextHighlighter`, thứ tự vẽ = thứ tự trong `TextHighlighters` (dưới
+  lên trên: block, paragraph, sentence, word — theo §2).
+- **Underline:** không dùng `TextHighlighter` (nó chỉ tô nền) — gạch
+  chân 2.5 pt vẽ riêng dưới chữ.
+- **Vertical line:** thanh Border riêng ở mép trái block (dải 8 pt),
+  dài theo đơn vị "Line follows" (§4).
+- **Nguồn vị trí:** `WordPlayer.CurrentWordIndex` + `TokenIndexMap`
+  (`SentenceRange` / `PhraseRange` / `LineRange`) → đổi sang offset ký
+  tự bằng công thức cộng dồn (độ dài từ + 1), mẫu đã có trong
+  `RsvpEngine` (tính pivot). Offset tính bằng UTF-16; tiếng Việt trong
+  BMP nên `string.Length` C# khớp.
+- **Giới hạn:**
+  - Từ được tô là từ con trỏ đang chỉ (từ đầu của unit hiện tại), KHÔNG
+    chạy từng từ một — TTS on-device không báo ranh giới từ. Chạy từng
+    từ thật cần cloud TTS speech marks (sau này).
+  - `TextHighlighter` không có padding/bo góc — fill ôm sát glyph theo
+    từng dòng. Lớp Line Style 2 giữ nguyên Border (Padding 6,2 +
+    CornerRadius 4) như hiện tại.
+  - `TextHighlighter` không trả rect — không dùng để cuộn tới từ (Style 2
+    vẫn cuộn theo dòng bằng `Border.StartBringIntoView`).
+  - Đổi từ = thay 1 range → vẽ lại text (không tránh được với mọi cách
+    highlight).
+
+### 8.2. Trên trang — app khác (Word / Chrome / ...)
+
+- **Cơ chế: KHÔNG có native — phải tự vẽ.** Windows không cho tô chữ
+  trong cửa sổ của app khác. Cách làm: 1 cửa sổ overlay trong suốt, nằm
+  trên cùng (topmost), xuyên chuột (click-through), vẽ hình chữ nhật tại
+  khung lấy qua UIA `TextPattern.GetBoundingRectangles()`. Mac làm y vậy
+  (AXBoundsForRange + overlay).
+- **6 lớp đều vẽ trên overlay:** 4 fill = hình chữ nhật; underline = đường
+  dưới từ/câu; vertical line = thanh ở mép trái block.
+- **Nguồn vị trí:** UIA TextPattern trên element đang đọc; range
+  từ/câu/cụm/block → `GetBoundingRectangles()`.
+- **Word là thử nghiệm:** phụ thuộc app có cho khung từng từ không
+  (Word/Chrome thường cho; app khác chưa chắc). Không có khung từ → bỏ
+  qua highlight từ, không bịa khung, không ước lượng vị trí. Câu/cụm/block
+  lấy khung theo range nên làm bình thường.
+- **Giới hạn:**
+  - App không hỗ trợ TextPattern → không highlight được gì.
+  - Không có khung từ/câu → rơi về tô cả block (khung block lấy từ
+    bounding rect của element).
+  - Fill hình chữ nhật có cạnh cứng (không tô theo glyph như Speechify);
+    không đổi được màu chữ nên fill giữ mờ 0.30.
+  - Overlay phải bám theo cuộn/trang đổi — ẩn lúc cuộn (mặc định bật, §5)
+    rồi hiện lại khi khung đứng yên.
+  - Màu highlight cố định, không đổi theo dark/light.
 
 ## Liên kết
 

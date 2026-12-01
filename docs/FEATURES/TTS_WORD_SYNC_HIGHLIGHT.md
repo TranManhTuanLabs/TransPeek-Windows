@@ -283,6 +283,24 @@ Không mục nào phải đập đi xây lại. Bên mac kết luận giống h�
   ở mức **cụm** (cụm hiện tại → slide/dòng), driver timer ở mức **slide/dòng**; chưa
   driver nào theo dõi từng từ. Style 1 (RSVP), Style 2 (Basic Reading) và cửa sổ Nghỉ
   đã là 3 cách hiển thị cùng 1 vị trí đó — đúng pattern "3 chế độ, 1 vị trí".
+  **ĐÃ LÀM bước 1 (nhánh `feature/wordplayer-tokenize`, 29/11 — code local, chưa
+  đẩy, chờ Build map xanh):** `IWordPlayer` + `WordPlayer` mới (Core:
+  `IWordPlayer.cs`, `WordPlayer.cs`) — 1 con trỏ `CurrentWordIndex`, 2 driver
+  (timer + loa) qua 2 interface `IWordPlayerClock` / `IWordPlayerSpeaker`,
+  test `WordPlayerTests` bằng đồng hồ/loa giả (timer nhảy từng slide/dòng,
+  loa nhảy từng cụm, pause giữ đúng từ, seek, stale-ended bỏ qua, loa lỗi
+  rơi về timer). Chưa nối vào ViewModel (bước 2/3 mới nối).
+  **ĐÃ LÀM bước 2–5 (29/11 ~22:36, 1 lần đẩy theo lệnh Manh "hoàn thiện đến
+  cuối, anh test 1 bản thôi" — các bước gộp chung 1 commit + 1 bản, không
+  tách commit từng bước như quy tắc mặc định):** nối cả 2 đường vào
+  `RsvpReaderViewModel` — adapter `DispatcherTimerClockAdapter` (timer)
+  + `SystemSpeechPlayerAdapter` (loa, SpeechEnded marshal về UI thread);
+  ViewModel chỉ còn theo con trỏ (`WordAdvanced` → `FollowWord`) và
+  không còn `AdvanceSlide` / `AdvanceLine` / `SpeakCurrentPhraseAsync`
+  / `OnSpeechEnded` / `RestartPacing` riêng; pause giữ đúng từ nên
+  resume đọc tiếp từ đúng từ đã dừng (bước 4 tự có nhờ con trỏ chung);
+  dọn code trùng (bước 5) trong cùng đợt. Public API của ViewModel
+  không đổi (SeekTo vẫn nhận chỉ số slide/dòng, các host không sửa).
 - **Lưu ý về "1 luồng audio liền mạch":** trên device (WinRT) giọng reader hiện là
   **1 utterance/cụm** (mỗi `SpeakAsync` là 1 lần tổng hợp + 1 stream MediaPlayer mới),
   không phải 1 stream liền cho cả bài — nhưng đó là cách duy nhất có vị trí trên
@@ -373,6 +391,13 @@ thống nhất:
 - **Viết thêm:** gom các map rải rác thành 1 `TokenIndexMap` thống nhất
   (từ ↔ cụm/câu ↔ dòng ↔ slide) để mọi tính năng (highlight, scroll tới từ,
   seek tới từ, nhảy) đều nói chuyện bằng chỉ số token — không cần tokenize lại.
+  **ĐÃ LÀM (Windows, nhánh `feature/wordplayer-tokenize`, 29/11 — Manh bảo làm
+  luôn, không đợi mac):** `TokenIndexMap` mới (`src/TransPeek.Core/FastRead/
+  TokenIndexMap.cs`, + `RsvpEngine.BuildTokenMap`) gom Words/Slides/Phrases/
+  Lines/Sentences + 4 hàm `*IndexForWord` + 4 hàm `*Range`; `BuildLines` nay
+  dùng chung `BuildLineRanges` với map (1 quy tắc, 1 chỗ) — hành vi cũ không
+  đổi; test hồi quy `TokenIndexMapTests` khớp map cũ 1-1. Chưa có code nào
+  dùng map (WordPlayer mới nối vào sau, cùng nhánh).
 
 **Trên trang (A) — TIẾP TỤC.** Đoạn trên trang hiện là 1 chuỗi text thô + 1 rect
 (`TextParagraph`: Text + Rect; `BlockTextHoverService.TryGetParagraph` lấy qua
@@ -452,6 +477,10 @@ thấy interface `I*Speech`/`I*Tts` nào), nhưng **pattern provider đã có s�
    dùng cụm làm part, prefetch 2–3 part. Trên trang không áp dụng với
    on-device (xem §7.3, §7.9).
 4. Overlay highlight trên trang (bước 2) đi sau WordPlayer — vẽ rect từ qua UIA.
+   **Nhánh (Manh 29/11 21:45):** tokenize/map + WordPlayer xong trên nhánh
+   `feature/wordplayer-tokenize` rồi gộp về main trước; highlight (từ/câu/cụm/
+   đoạn, trong reader + trên trang) làm trên 1 nhánh RIÊNG sau đó, không gộp
+   chung vào nhánh wordplayer.
 
 ### 7.9 Đính chính (Manh 2026-11-29, từ chat TTS — đã ghi vào §7 mac, commit 4209b170 + ef8c7dd1; đã đối chiếu với code Windows)
 

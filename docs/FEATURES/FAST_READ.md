@@ -266,6 +266,12 @@ controls stay the same. Setting `RsvpContextStyle` ("Style1" default /
 "Style2"). **The picker was removed from the popover 2026-11-21
 (Manh — it duplicated "Reading Style"); the setting stays at its
 default ("Style1") and the code still reads it, only the UI is gone.**
+2026-12-01: a persisted "Style2" (set while the picker still
+existed) made the Full window render the scrolling paragraph for
+BOTH Focus 1 and Focus 2 — Focus 1 looked exactly like Focus 2,
+no around text above/below (Manh, build 291). Fix:
+`NormalizeContextStyle` always returns "Style1"; the Style 2
+rendering stays in code but is unreachable until the picker returns.
 
 - **Style 1 (default) — FastRead Lite:** the book page: the
   before-words above the focus line, the after-words below it, the
