@@ -15,6 +15,18 @@
   WordPlayer tách 4-5 bước (interface+player → nối timer → nối loa → resume
   đúng từ → dọn code trùng); TokenIndexMap (code mới, không đổi hành vi) thì
   1 commit là đủ.
+- **Đẩy bước riêng liền nhau, chỉ chờ run CI cuối (Manh 2026-12-01, áp dụng
+  mọi repo):** khi việc rủi ro đã tách thành nhiều bước nhỏ (mỗi bước 1 commit
+  riêng), thì ĐẨY LIỀN NHAU tất cả các commit đó, KHÔNG đợi CI xanh từng bước
+  rồi mới đẩy bước sau — CI tự hủy run cũ (concurrency cancel, không phải lỗi),
+  chỉ chạy run cuối, nên chỉ chờ 1 run thay vì 3-4 run, đỡ chờ máy hẳn. Vẫn
+  cách ly lỗi được: tên test đỏ chỉ đúng bước hỏng, và revert riêng từng bước
+  được. Cái giá: nếu bước đầu lỗi biên dịch thì bước sau không được test — phải
+  sửa rồi đẩy lại 1 vòng. Chỉ dùng khi code đã rà kỹ từng dòng. **Ngoại lệ:
+  quy tắc "KHÔNG đẩy commit mới khi run trước còn đang chạy" ở dưới vẫn đứng
+  cho các run tạo/xoá pre-release (main/release) — cách đẩy liền nhau này chỉ
+  dùng cho run test trên nhánh, nơi run cũ bị hủy hẳn trước khi chạm tới bước
+  pre-release.**
 - **KHÔNG đẩy commit mới khi run trước còn đang chạy**
   (2 run chồng nhau làm bước Create/Delete pre-release đua nhau xoá bản mới hơn).
 - **Commit chỉ sửa docs (`docs/**`, `*.md`) KHÔNG trigger CI** (do `paths-ignore`).
