@@ -5,6 +5,7 @@
 
 ## ĐANG LÀM
 
+- [ ] **Highlight word trên mặt đọc (lớp Word, TextHighlighter)** (Windows — TransPeek-Windows, Manh duyệt phương án 30/11, làm 01/12 trên nhánh `feature/highlight-word` từ main `36107795`): tô từ con trỏ đang chỉ (từ đầu unit hiện tại) bằng `TextHighlighter` native, `#5666F0` alpha 0.30, không đổi màu chữ. Full Style 1 (`FastReadWindow`), Full Style 2 (1 highlighter/dòng, `Style2ReadingView`), Nghỉ + Lite dùng chung `CompactReadingView`; code dùng chung `FastRead/WordHighlight.cs`, view model expose `CurrentWordIndex` + `CurrentWordIndexInLine`. Luôn bật ở đợt này (nút Show/Hide từng lớp làm cùng mục "Highlight colors" trong Settings, §7 spec). Giới hạn: chưa chạy từng từ một (TTS on-device không báo ranh giới từ). Checklist test bản nhánh: đọc 1 đoạn ở Full Style 1 → từ đầu slide được tô xanh nhạt, đổi slide thì tô chuyển theo; Style 2 → tô đúng từ trong dòng hiện tại; Nghỉ + Lite → tô đúng ở cả 2 mặt; pause/resume/seek vẫn đúng từ.
 - [x] **Bug che loa/Copy panel** (Windows — TransPeek-Windows, #149→#159, fix #164 đã vào):
   Fix #164 (`bf74379`, CI xanh) đã vào main nhưng **Manh xác nhận 22/11 VẪN CHE trên bản
   v0.1.4.238** — nguyên nhân 18/11 (kéo ngang khoá auto-fit + settle chỉ biết co) KHÔNG phải

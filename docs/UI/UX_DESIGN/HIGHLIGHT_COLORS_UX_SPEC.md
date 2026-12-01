@@ -246,6 +246,19 @@ Có 2 trường hợp highlight, cơ chế khác nhau hoàn toàn.
   - Đổi từ = thay 1 range → vẽ lại text (không tránh được với mọi cách
     highlight).
 
+- **Đã làm — lớp Word (01/12, nhánh `feature/highlight-word`):** 1
+  `TextHighlighter` cho mỗi mặt đọc, màu Word `#5666F0` alpha 0.30
+  (`0x4D`), `Foreground` null (không đổi màu chữ). Code dùng chung ở
+  `src/TransPeek/FastRead/WordHighlight.cs` (`Create` / `Range` /
+  `Apply`); view model expose `CurrentWordIndex` (từ con trỏ đang chỉ)
+  và `CurrentWordIndexInLine` (từ trong dòng, Style 2). Full Style 1:
+  `FastReadWindow.RenderSlide`; Full Style 2: 1 highlighter/dòng trong
+  `Style2ReadingView` (range chỉ ở dòng hiện tại); Nghỉ + Lite dùng
+  chung `CompactReadingView.RenderSlide`. **Luôn bật ở đợt này** (theo
+  mặc định Word BẬT ở §3); nút Show/Hide từng lớp làm cùng mục
+  "Highlight colors" trong Settings (§7). Từ được tô là từ đầu của unit
+  hiện tại — theo giới hạn trên, chưa chạy từng từ một.
+
 ### 8.2. Trên trang — app khác (Word / Chrome / ...)
 
 - **Cơ chế: KHÔNG có native — phải tự vẽ.** Windows không cho tô chữ
