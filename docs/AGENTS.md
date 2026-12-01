@@ -27,6 +27,7 @@
   cho các run tạo/xoá pre-release (main/release) — cách đẩy liền nhau này chỉ
   dùng cho run test trên nhánh, nơi run cũ bị hủy hẳn trước khi chạm tới bước
   pre-release.**
+- **Chọn gộp hay tách commit — tiêu chí rõ (Manh 2026-12-01 20:52, áp dụng mọi repo):** KHÓ / QUAN TRỌNG / DỄ HỎNG code đang chạy tốt thì TÁCH từng bước nhỏ, mỗi bước 1 commit riêng, ĐẨY LIỀN NHAU 1 lượt, chỉ chờ run CI cuối. DỄ / NHANH GỌN / KHÔNG ẢNH HƯỞNG LỚN thì GỘP LUÔN vào 1 commit + 1 run CI + 1 lượt test. (Cách nói gọn của 2 quy tắc trên: "Tách bước rủi ro vs gộp sửa độc lập" 29/11 + "Đẩy bước riêng liền nhau" 01/12.)
 - **KHÔNG đẩy commit mới khi run trước còn đang chạy**
   (2 run chồng nhau làm bước Create/Delete pre-release đua nhau xoá bản mới hơn).
 - **Commit chỉ sửa docs (`docs/**`, `*.md`) KHÔNG trigger CI** (do `paths-ignore`).
