@@ -724,8 +724,10 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
         SettingsStore.Save(App.Settings);
     }
 
+    // Locked to Style1 (book page): the picker is gone, so a
+    // persisted "Style2" must not turn Focus 1 into Focus 2.
     private static string NormalizeContextStyle(string style)
-        => string.Equals(style, "Style2", StringComparison.OrdinalIgnoreCase) ? "Style2" : "Style1";
+        => "Style1";
 
     public void SetColorScheme(string scheme)
     {
