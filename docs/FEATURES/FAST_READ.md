@@ -548,4 +548,4 @@ Cỡ theo setting auto-show (mặc định 24pt). Chi tiết: `ALTERNATIVE_ICON.
   `docs/UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md` §10–§11
 - Focus & Rest (the lite reader's other host + the Rest window):
   `FOCUS_REST.md`
-- Branch standard: `docs/TEST-BUILD-WORKFLOW-GITHUB/GIT-CI-BUILD-SETUP.md`
+- Branch standard: `docs/GIT-CI-BUILD-SETUP.md`

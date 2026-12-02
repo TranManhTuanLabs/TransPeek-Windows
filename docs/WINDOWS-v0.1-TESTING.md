@@ -20,8 +20,7 @@
   máy Windows 10/11 chưa cài gì thêm; file zip hơi nặng (~100–200MB).
 - Artifact chỉ lưu 7 ngày — quá hạn thì báo Muse chạy lại CI để có
   bản mới.
-- Chi tiết CI: `TEST-BUILD-WORKFLOW-GITHUB/GIT-CI-BUILD-SETUP.md` +
-  `TEST-BUILD-WORKFLOW-GITHUB/BUILD-TEST-WORKFLOW-GITHUB-CI.md`.
+- Chi tiết CI: `docs/GIT-CI-BUILD-SETUP.md`.
 
 ## CI (GitHub Actions, Windows runner)
 
