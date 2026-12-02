@@ -609,6 +609,23 @@ ngôn ngữ bên trong): Windows CHƯA CÓ đủ.** Đối chiếu code thật (
   mạng), đối chiếu với heuristic hiện có — chỉ dùng khi đã xác minh, không
   lấy tên từ trí nhớ hay trang thứ ba.
 
+**Bài học từ mac (Manh 2026-12-02, chỉ thị: khi Windows làm auto-switch thì
+nối CẢ đường icon click speak, không chỉ reader):** bên mac auto-switch đã
+chạy ngon trong reader (Full + Lite) vì reader dùng TTSDriver có segmenter,
+nhưng icon float vẫn KHÔNG đổi giọng — đường trên trang chạy code khác hẳn
+(ContinuousSpeakController → SpeechPlayer → speakContinuous, 1 utterance,
+1 giọng, nhận diện cả khối text), segmenter chưa bao giờ chạy ở đó. Manh đã
+duyệt khung nối riêng: sửa trong `SpeechPlayer.startTask()` — chia text thành
+đoạn theo ngôn ngữ rồi nói qua `speakContinuousSegments` (đang làm trên
+nhánh `feature/auto-switch-highlight`). **Windows phải nối luôn cả 2 đường
+ngay từ đầu:** (1) reader — qua WordPlayer / SystemSpeechPlayerAdapter (nói
+theo cụm, chia utterance theo đoạn ngôn ngữ); (2) icon click speak trên trang
+— `App.StartClickToListenAsync` → `SystemSpeechService.SpeakAsync` + chain
+`ContinuousListenController` (hôm nay cả chuỗi chain giữ 1 ngôn ngữ,
+`StartChain(paragraph, language, ...)`; nói theo đoạn trong chain cũng phải
+chia utterance theo đoạn ngôn ngữ). Đừng để reader đổi giọng mà icon không
+đổi — đúng cái hố mac vừa rơi vào.
+
 **Nguyên tắc chung (Manh 2026-11-29 21:03, đã ghi §7 mac, commit `38b61b7c`):
 TTS speak theo ngôn ngữ trong context, switch giọng cho đúng.** Giọng đi theo
 text đang đọc, không đi theo 1 ngôn ngữ cố định:
