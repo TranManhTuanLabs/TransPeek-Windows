@@ -42,7 +42,23 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Restore
+      # Cache NuGet packages (Manh 2026-12-02): GitHub Actions cache is
+      # 10 GB PER REPO (not per account, and separate from the 500 MB
+      # artifact/Packages quota), so keeping this cache costs nothing.
+      # Runners are ephemeral - without a cache, `dotnet restore`
+      # re-downloads every package on every run (51s in Build #295, ~30%
+      # of the whole job). Key changes when any .csproj changes;
+      # restore-keys reuses the closest older cache so only new packages
+      # are downloaded. First run after this change is a cache MISS
+      # (still downloads, saves at the end); later runs hit the cache.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+            - name: Restore
         run: dotnet restore TransPeek.sln
       - name: Build
         run: dotnet build TransPeek.sln -c Release --no-restore -p:Version=0.1.4.${{ github.run_number }}
