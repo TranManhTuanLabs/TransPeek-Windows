@@ -58,7 +58,7 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: |
             nuget-${{ runner.os }}-
-            - name: Restore
+- name: Restore
         run: dotnet restore TransPeek.sln
       - name: Build
         run: dotnet build TransPeek.sln -c Release --no-restore -p:Version=0.1.4.${{ github.run_number }}
