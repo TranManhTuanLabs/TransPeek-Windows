@@ -6,6 +6,14 @@ why, so a future maintainer (or another AI entering this repo) can
 investigate a red run, fix a failure, or change the setup without
 rediscovering everything.
 
+> **Note on the name (Manh, 2026-12-02):** `GIT-CI-BUILD-SETUP.md` is
+> the optimal name — every word earns its place: **GIT** — git setup,
+> branches, push; **CI** — workflows and runner; **BUILD** — build
+> pipeline, artifact, pre-release; **SETUP** — setup + intervention
+> log. The title already says "Git, CI Test & Build Workflow Setup":
+> the test step lives inside the build workflow, so "BUILD" here means
+> the whole build pipeline, not just compiling.
+
 Related docs:
 
 - `BUILD_FROM_ZERO.md` — build the app from a blank machine.
