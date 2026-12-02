@@ -16,7 +16,8 @@ to rediscover any of this.
 - Concurrency group `build-${{ github.event.pull_request.number || github.ref }}` with `cancel-in-progress`: a new
   push cancels the run that is still going. Push related files in ONE commit
   so CI only ever sees a complete version.
-- Steps: Checkout → Setup .NET (`8.0.x`) → Restore → Build (Release,
+- Steps: Checkout → Setup .NET (`8.0.x`) → Cache NuGet packages →
+  Restore → Build (Release,
   `-p:Version=0.1.4.<run>`) → Test → Publish self-contained win-x64 →
   Download bundled Tesseract language data (eng+vie) → Verify publish has
   WinUI resources (`.pri` + ≥12 `.xbf`) → Upload artifact
@@ -27,6 +28,11 @@ to rediscover any of this.
   on the Releases page, keeps only the newest) → Delete older
   pre-releases on main only. All steps from Publish on run on every
   code push (always build — Manh 2026-11-18, no more `[build-app]` gate).
+- NuGet cache (Manh 2026-12-02, commit `d3d820f0`): `actions/cache@v4`
+  on `~/.nuget/packages`, keyed by the hash of all `*.csproj` files —
+  `dotnet restore` used to re-download every package on every run (51s
+  in Build #295, ~30% of the job). The first run after adding the cache
+  is a MISS; later runs hit it.
 
 ## When CI runs, and when the app is built
 

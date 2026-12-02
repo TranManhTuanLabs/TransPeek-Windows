@@ -98,12 +98,23 @@ investigator reading stale setup. The same rule applies to the mac repo
 - Permissions: `contents: write`, `actions: write` (`contents: write` is
   needed to create/delete pre-releases; `actions: write` to delete old
   artifacts).
-- Steps: Checkout → Setup .NET (`8.0.x`) → Restore → Build → Test →
+- Steps: Checkout → Setup .NET (`8.0.x`) → Cache NuGet packages →
+  Restore → Build → Test →
   Publish → Download bundled Tesseract language data → Verify publish
   has WinUI resources → Upload artifact (name `TransPeek-Windows-v0.1`
   on main, `TransPeek-Windows-<run>-branch` on feature branches) →
   Delete older artifacts (main-only) → Zip published app → Create
   pre-release (main-only) → Delete older pre-releases (main-only).
+- NuGet cache (Manh 2026-12-02, commit `d3d820f0`): `actions/cache@v4`
+  on `~/.nuget/packages`, key `nuget-<OS>-<hash of all *.csproj>`,
+  restore-keys fallback `nuget-<OS>-`. Runners are ephemeral, so without
+  it `dotnet restore` re-downloaded every package on every run (51s in
+  Build #295, ~30% of the job). The Actions cache is 10 GB per repo,
+  separate from the 500 MB artifact/Packages quota. `setup-dotnet`'s
+  built-in `cache: true` was NOT used — it requires `packages.lock.json`,
+  which the repo does not have (it throws an error without one). The
+  first run after adding the cache is a MISS (still downloads, saves at
+  the end of the job); later runs hit the cache.
 
 ### How tests run
 
