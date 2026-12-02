@@ -15,24 +15,20 @@
   WordPlayer tách 4-5 bước (interface+player → nối timer → nối loa → resume
   đúng từ → dọn code trùng); TokenIndexMap (code mới, không đổi hành vi) thì
   1 commit là đủ.
-- **Đẩy bước riêng liền nhau, chỉ chờ run CI cuối (Manh 2026-12-01, áp dụng
-  mọi repo):** khi việc rủi ro đã tách thành nhiều bước nhỏ (mỗi bước 1 commit
-  riêng), thì ĐẨY LIỀN NHAU tất cả các commit đó, KHÔNG đợi CI xanh từng bước
-  rồi mới đẩy bước sau — CI tự hủy run cũ (concurrency cancel, không phải lỗi),
-  chỉ chạy run cuối, nên chỉ chờ 1 run thay vì 3-4 run, đỡ chờ máy hẳn. Vẫn
-  cách ly lỗi được: tên test đỏ chỉ đúng bước hỏng, và revert riêng từng bước
-  được. Cái giá: nếu bước đầu lỗi biên dịch thì bước sau không được test — phải
-  sửa rồi đẩy lại 1 vòng. Chỉ dùng khi code đã rà kỹ từng dòng. **Ngoại lệ:
-  quy tắc "KHÔNG đẩy commit mới khi run trước còn đang chạy" ở dưới vẫn đứng
-  cho các run tạo/xoá pre-release (main/release) — cách đẩy liền nhau này chỉ
-  dùng cho run test trên nhánh, nơi run cũ bị hủy hẳn trước khi chạm tới bước
-  pre-release.**
-- **Chọn gộp hay tách commit — tiêu chí rõ (Manh 2026-12-01 20:52, áp dụng mọi repo):** KHÓ / QUAN TRỌNG / DỄ HỎNG code đang chạy tốt thì TÁCH từng bước nhỏ, mỗi bước 1 commit riêng, ĐẨY LIỀN NHAU 1 lượt, chỉ chờ run CI cuối. DỄ / NHANH GỌN / KHÔNG ẢNH HƯỞNG LỚN thì GỘP LUÔN vào 1 commit + 1 run CI + 1 lượt test. (Cách nói gọn của 2 quy tắc trên: "Tách bước rủi ro vs gộp sửa độc lập" 29/11 + "Đẩy bước riêng liền nhau" 01/12.)
 - **KHÔNG đẩy commit mới khi run trước còn đang chạy**
   (2 run chồng nhau làm bước Create/Delete pre-release đua nhau xoá bản mới hơn).
 - **Commit chỉ sửa docs (`docs/**`, `*.md`) KHÔNG trigger CI** (do `paths-ignore`).
   Muốn chạy lại build phải có thay đổi ở file code.
 - **Local phải đồng bộ mới nhất theo main trước khi đẩy** — tránh dùng code cũ.
+- **Trước khi gộp PR: sync main vào nhánh (Manh 2026-12-02, học theo mac):**
+  merge main → nhánh ở local rồi đẩy, giải quyết xung đột trên nhánh, CI
+  xanh trên nhánh rồi mới PR. Bài học PR #7: nút "Update branch" trên
+  GitHub bấm không được vì xung đột ở `ReadSelectionMonitor.cs` — nhánh
+  không sync được bằng nút bấm, 2 xung đột (TASK_QUEUE.md +
+  ReadSelectionMonitor.cs) phải gỡ lúc gộp mà cách gỡ chưa từng chạy CI
+  trên nhánh; Esc cũng phải copy tay 5 file sang nhánh chỉ vì nhánh kém
+  main. (Nút "Always suggest updating pull request branches" trên repo
+  vẫn OFF — sync bằng merge local, không qua nút GitHub.)
 - **Bản làm việc local có thể thiếu file sau merge qua trình duyệt** (bài học
   2026-11-21: bản main thiếu đúng 4 file của PR #3, bản nhánh này thiếu 2
   file + 6 file stale — merge qua trình duyệt không qua snapshot push nên
