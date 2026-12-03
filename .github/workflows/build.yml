@@ -8,7 +8,14 @@ name: Build
 # artifact on every code push too (always build — Manh 2026-11-18, no more
 # "[build-app]" gate: the repo is public so Actions minutes are free, and
 # forgetting the tag used to cost a whole second run).
-# Feature branches build + upload an artifact only (no pre-release, no deleting older artifacts/pre-releases) — the branch artifact is named TransPeek-Windows-<run>-branch so it cannot be confused with main's TransPeek-Windows-v0.1.
+# Feature branches build + upload an artifact AND publish a pre-release
+# (tag v0.1.4.<run>-branch) — the branch pre-release is the direct
+# download link on the Releases page, so a branch build no longer needs
+# a manual download from the run page. A later build on the same branch
+# deletes only older pre-releases of THAT branch (filtered by the
+# release's target branch, never main's, never another branch's, never
+# -saved). The branch artifact is named TransPeek-Windows-<run>-branch
+# so it cannot be confused with main's TransPeek-Windows-v0.1.
 on:
   pull_request:
     branches: [main]
@@ -128,5 +135,49 @@ jobs:
           tags=$(gh release list --limit 100 --json tagName,isPrerelease,createdAt --jq '[.[] | select(.isPrerelease and (.tagName | test("^v0\\.1\\.4\\.[0-9]+$"))) ] | sort_by(.createdAt) | reverse | .[1:] | .[].tagName')
           for tag in $tags; do
             echo "Deleting old pre-release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          done
+
+      # Branch pre-release on every feature-branch push (Manh 2026-12-04):
+      # same pattern as main above, but the tag carries a -branch suffix
+      # (v0.1.4.<run>-branch) and the release MUST target the branch
+      # (--target; the default would point at main). Only runs on pushes
+      # to feature/** — never on main, never on pull_request events.
+      - name: Zip published app for branch pre-release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        shell: pwsh
+        run: Compress-Archive -Path publish\* -DestinationPath TransPeek-Windows-${{ github.run_number }}-branch.zip
+      - name: Create branch pre-release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.1.4.${{ github.run_number }}-branch"
+          ZIP="TransPeek-Windows-${{ github.run_number }}-branch.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists (re-run) — uploading asset to it"
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" --target "${{ github.ref_name }}" \
+              --title "TransPeek Windows 0.1.4 (CI#${{ github.run_number }}) (branch preview)" \
+              --notes "Preview build from CI run ${{ github.run_number }} on branch ${{ github.ref_name }}. Not a stable release." \
+              --prerelease "$ZIP"
+          fi
+      # Delete older branch pre-releases, keeping only the newest OF THIS
+      # BRANCH. The tag has no branch name in it, so the filter reads the
+      # branch each release targets (target_commitish) — a build never
+      # deletes main's pre-releases, another branch's, or a -saved tag
+      # (they do not match the -branch pattern).
+      - name: Delete older branch pre-releases (keep only the newest of this branch)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tags=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq --arg branch "${{ github.ref_name }}" '[.[] | select(.prerelease and (.tag_name | test("^v0\\.1\\.4\\.[0-9]+-branch$")) and .target_commitish == $branch)] | sort_by(.created_at) | reverse | .[1:] | .[].tag_name')
+          for tag in $tags; do
+            echo "Deleting old branch pre-release $tag"
             gh release delete "$tag" --yes --cleanup-tag
           done
