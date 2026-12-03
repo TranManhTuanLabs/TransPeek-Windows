@@ -25,8 +25,12 @@ to rediscover any of this.
   artifacts on main only, keeping only the newest → Zip → Create
   pre-release `v0.1.4.<run number>` on main only (direct download link
   on the Releases page, keeps only the newest) → Delete older
-  pre-releases on main only. All steps from Publish on run on every
-  code push (always build — Manh 2026-11-18, no more `[build-app]` gate).
+  pre-releases on main only → Zip branch app → Create branch
+  pre-release `v0.1.4.<run number>-branch` on feature-branch pushes
+  (same direct download, keeps only the newest of that branch) →
+  Delete older branch pre-releases (same branch only). All steps from
+  Publish on run on every code push (always build — Manh 2026-11-18,
+  no more `[build-app]` gate).
 
 ## When CI runs, and when the app is built
 
@@ -37,20 +41,24 @@ To avoid wasting CI runs:
   Editing a doc costs zero CI runs.
 - **Feature branches build the app too** (Manh 2026-11-17): a push to
   `feature/**` runs Build + Test and also publishes
-  + uploads an artifact — but never creates a pre-release and never
-  deletes older artifacts/pre-releases (those steps are main-only). The
-  branch artifact is named `TransPeek-Windows-<run>-branch`, so the
-  downloaded file is `TransPeek-Windows-<run>-branch.zip`. A branch
-  only builds with the new setup if it contains the new `build.yml` —
-  create it from latest `main`. This is the standard for every feature
-  branch, current and future.
+  + uploads an artifact AND creates a pre-release
+  (`v0.1.4.<run>-branch`, direct download on the Releases page) and
+  deletes older pre-releases of that same branch only (Manh
+  2026-12-04). The branch artifact is named
+  `TransPeek-Windows-<run>-branch`, so the downloaded file is
+  `TransPeek-Windows-<run>-branch.zip`. A branch only builds with the
+  new setup if it contains the new `build.yml` — create it from
+  latest `main`. This is the standard for every feature branch,
+  current and future.
 - **Tests run on every code commit, and the app is built on every code
   commit too** (always build — Manh 2026-11-18, no more `[build-app]`
   gate). The Publish / Tesseract / Verify / Upload / Delete artifacts /
   Zip / Create pre-release / Delete pre-releases steps run
   unconditionally; the Delete artifacts / Create pre-release / Delete
-  pre-releases steps additionally require main. (Same as the mac repo
-  and SeekZip — all three dropped the gate the same day.)
+  pre-releases steps additionally require main, and the Zip branch /
+  Create branch pre-release / Delete branch pre-releases steps
+  additionally require a push to a feature branch. (Same as the mac
+  repo and SeekZip — all three dropped the gate the same day.)
 
 ## The artifact and the pre-release
 
@@ -58,11 +66,12 @@ To avoid wasting CI runs:
   only the newest kept) is a CI build artefact — it expires and notifies
   nobody. On a feature branch the artifact is
   `TransPeek-Windows-<run>-branch` instead (same content, downloaded as
-  `TransPeek-Windows-<run>-branch.zip`); branch builds never create a
-  pre-release. The pre-release `v0.1.4.<run>` (Releases page, zip
-  `TransPeek-Windows-<run>.zip`, ~150 MB) is the direct download link.
-  A real stable release (0.1.4) is created manually later; there is no
-  `release.yml` in this repo yet.
+  `TransPeek-Windows-<run>-branch.zip`); a branch build also creates a
+  pre-release `v0.1.4.<run>-branch` (Manh 2026-12-04). The pre-release
+  `v0.1.4.<run>` (Releases page, zip `TransPeek-Windows-<run>.zip`,
+  ~150 MB) is the direct download link. A real stable release (0.1.4)
+  is created manually later; there is no `release.yml` in this repo
+  yet.
 - The version stamp `-p:Version=0.1.4.<run>` makes the run number the
   build number shown in About as "Release 0.1.4 (Build CI #N)".
 - **The CI app is unsigned** — `build.yml` has no signing step.
