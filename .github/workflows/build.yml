@@ -15,13 +15,13 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
-            - '.github/workflows/**'
+      - '.github/workflows/**'
   push:
     branches: [main, 'feature/**']
     paths-ignore:
       - 'docs/**'
       - '**.md'
-            - '.github/workflows/**'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
