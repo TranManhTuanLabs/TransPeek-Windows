@@ -28,6 +28,7 @@ using TransPeek.Core.Translation;
 using TransPeek.FastRead;
 using TransPeek.FocusTimer;
 using TransPeek.Interop;
+using TransPeek.OnPage;
 using TransPeek.Services;
 using TransPeek.Views;
 using Windows.Graphics;
@@ -111,6 +112,12 @@ public sealed partial class App : Application
     /// handler, and cancels it from every stop path (StopFloatSession).
     /// Null only before OnLaunched runs.</summary>
     private ContinuousListenController? _listenChain;
+    /// <summary>On-page highlight spike (bước 0, nhánh feature/onpage-highlight):
+    /// probes word frames + shows the overlay. Created once at startup (after
+    /// _listenChain); App runs it after a click-to-listen session starts and
+    /// hides it when the session ends. Never touches the speak chain — a probe
+    /// failure only logs. Null only before OnLaunched runs.</summary>
+    private OnPageSpike? _onPageSpike;
     /// <summary>The paragraph containing _lastSelection (text +
     /// rect), captured at SELECTION/HOVER time by the monitors — the
     /// continuous-listen probe anchor. Null / empty when no paragraph
@@ -245,6 +252,9 @@ public sealed partial class App : Application
             },
             chainEnded: EndClickToListenSession,
             getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0);
+        // On-page highlight spike (bước 0): the probe runs after a session
+        // starts (StartClickToListenAsync) and the overlay hides when it ends.
+        _onPageSpike = new OnPageSpike();
         // The session ending on its own (the unit finished): for a chain,
         // advance to the next paragraph instead of ending the session;
         // otherwise hide the indicator and clear the session text. A
@@ -849,6 +859,8 @@ public sealed partial class App : Application
         _speakEscapeMonitor?.Stop();
         _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
+        // On-page spike: the session is over, so the overlay goes too.
+        _onPageSpike?.Hide();
         if (sessionText is not null && string.Equals(_lastSelection, sessionText, StringComparison.Ordinal))
             _triggerIcon?.HideIcon();
         _focusTimerStore?.ClickToListenEnded();
@@ -940,6 +952,10 @@ public sealed partial class App : Application
         // the speaker — the float icon's or the alternative icon's
         // current position.
         _speakerIndicator?.ShowAt(indicatorPos.X, indicatorPos.Y, paused: false);
+        // On-page spike (bước 0): probe the paragraph just spoken and show
+        // its word frames on the overlay. Fire-and-forget, after SpeakAsync
+        // returned — the probe must never delay the speech.
+        _onPageSpike?.RunAsync(text, _lastPoint, _lastParagraphRect);
     }
 
     /// <summary>Speaker indicator clicked: pause (while playing) or
@@ -977,6 +993,8 @@ public sealed partial class App : Application
         _speakEscapeMonitor?.Stop();
         _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
+        // On-page spike: the session is over, so the overlay goes too.
+        _onPageSpike?.Hide();
     }
 
     /// <summary>Process id of the foreground window right now (0 when

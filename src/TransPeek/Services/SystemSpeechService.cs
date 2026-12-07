@@ -15,9 +15,11 @@
 // NOT the default. Voice choice in Settings (a ComboBox over
 // AllVoices) is the next step after this works.
 
+using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.SpeechSynthesis;
+using TransPeek.OnPage;
 
 namespace TransPeek.Services;
 
@@ -29,6 +31,12 @@ public sealed class SystemSpeechService : IDisposable
     private bool _speaking;
     private bool _paused;
     private bool _disposed;
+    // Speak-gap probe (spike bước 0, on-page highlight): monotonic timestamps of
+    // the last SpeakAsync start and the last natural end. A gap is only real
+    // when the last utterance ended on its own before this start (a manual
+    // Stop leaves the end marker behind the start, so no gap is logged).
+    private long _lastSpeakStartedTicks;
+    private long _lastNaturalEndTicks;
 
     /// <summary>True while a playback session is active — playing or
     /// paused. Cleared on Stop or when the stream ends on its own.</summary>
@@ -53,6 +61,10 @@ public sealed class SystemSpeechService : IDisposable
         {
             _speaking = false;
             _paused = false;
+            // Natural end: mark it for the gap probe (the next SpeakAsync
+            // logs the milliseconds between this end and its start).
+            _lastNaturalEndTicks = Stopwatch.GetTimestamp();
+            OnPageSpikeLog.AppendLine("[SpeakGap] ended");
             SpeechEnded?.Invoke(this, EventArgs.Empty);
         };
         _player.MediaFailed += (_, _) =>
@@ -102,6 +114,17 @@ public sealed class SystemSpeechService : IDisposable
         Stop();
         try
         {
+            // Gap probe: when the previous utterance ended on its own, log
+            // the silence between that end and this start (the chain's
+            // paragraph-to-paragraph gap, and the reader's phrase gap).
+            var now = Stopwatch.GetTimestamp();
+            if (_lastNaturalEndTicks > _lastSpeakStartedTicks && _lastSpeakStartedTicks != 0)
+            {
+                var gapMs = (now - _lastNaturalEndTicks) * 1000.0 / Stopwatch.Frequency;
+                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} (natural end -> next SpeakAsync)");
+            }
+            _lastSpeakStartedTicks = now;
+            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode}");
             // Rate from Settings (the TTS Speech tab, Default Speech
             // Rate, and the voice panel's Speed slider — same key).
             // SpeechSynthesizer takes 0.5 - 6.0; the setting is

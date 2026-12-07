@@ -76,6 +76,11 @@ internal static class NativeMethods
     public const uint WS_EX_TOPMOST = 0x00000008;
     public const uint WS_EX_NOACTIVATE = 0x08000000;
     public const uint WS_EX_LAYERED = 0x00080000;
+    // Click-through (spike bước 0, on-page overlay): with this bit the window
+    // manager skips the window during mouse hit-testing, so clicks fall through
+    // to the app below (Microsoft Learn, Extended Window Styles). Only used by
+    // the overlay so far — the icon/panel must keep receiving clicks.
+    public const uint WS_EX_TRANSPARENT = 0x00000020;
     public const int SW_HIDE = 0;
     public const int SW_SHOW = 5;
     public const int SW_RESTORE = 9;
