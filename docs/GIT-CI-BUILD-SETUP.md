@@ -95,7 +95,7 @@ they were merged into this single doc on 2026-12-02, see §4.)
   (`build`), timeout 30 minutes.
 - Triggers: push to `main` and `feature/**`, PRs to `main`,
   `workflow_dispatch`.
-- `paths-ignore`: `docs/**`, `**.md`, `.github/workflows/**` (both push and PR) — a docs-only
+- `paths-ignore`: `docs/**`, `**.md` (both push and PR) — a docs-only
   push runs NO CI at all.
 - Concurrency group
   `build-${{ github.event.pull_request.number || github.ref }}` with
@@ -111,9 +111,7 @@ they were merged into this single doc on 2026-12-02, see §4.)
   has WinUI resources → Upload artifact (name `TransPeek-Windows-v0.1`
   on main, `TransPeek-Windows-<run>-branch` on feature branches) →
   Delete older artifacts (main-only) → Zip published app → Create
-  pre-release (main-only) → Delete older pre-releases (main-only) →
-  Zip branch app → Create branch pre-release (feature pushes) →
-  Delete older branch pre-releases (same branch only).
+  pre-release (main-only) → Delete older pre-releases (main-only).
 - NuGet cache (Manh 2026-12-02, commit `d3d820f0`): `actions/cache@v4`
   on `~/.nuget/packages`, key `nuget-<OS>-<hash of all *.csproj>`,
   restore-keys fallback `nuget-<OS>-`. Runners are ephemeral, so without
@@ -243,34 +241,16 @@ they were merged into this single doc on 2026-12-02, see §4.)
   (a re-run), uploads the zip to it with `--clobber` instead of
   creating a new release — main only.
 - **Delete older pre-releases:** deletes every pre-release whose tag
-  matches `^v0\.1\.4\.[0-9]+$` except the newest (`continue-on-error:
+  matches `^v0\.1\.3\.[0-9]+$` except the newest (`continue-on-error:
   true`). The regex only matches the 4-part preview tags, never the
   stable `v0.1.4` later — main only.
-- **Zip branch app:** same zip as `TransPeek-Windows-<run>-branch.zip`
-  — feature-branch pushes only.
-- **Create branch pre-release:** tag `v0.1.4.<run number>-branch`,
-  prerelease, title `TransPeek Windows 0.1.4 (CI#<run>) (branch
-  preview)`, created with `--target <branch>` so the release points at
-  the branch (the default would point at main). Re-run safe like main
-  (`--clobber` if the tag exists) — feature-branch pushes only.
-- **Delete older branch pre-releases:** deletes every pre-release whose
-  tag matches `^v0\.1\.4\.[0-9]+-branch$` AND whose target branch is
-  the branch that just built (read from the releases API,
-  `target_commitish`), except the newest of that branch
-  (`continue-on-error: true`). A build never deletes main's previews,
-  another branch's, or a `-saved` tag — feature-branch pushes only.
 
 ### Feature branches (branch standard, Manh 2026-11-17)
 
 - A `feature/**` push runs the same Build + Test steps. It also
-  publishes and uploads an artifact AND creates a pre-release
-  (`v0.1.4.<run>-branch`, the direct download link on the Releases
-  page) and deletes older pre-releases of that same branch only. It
-  never deletes older artifacts (that step stays main-only), so a
-  branch build cannot delete main's newest pre-release or artifact.
-  On/off switch: `PUBLISH_BRANCH_PREVIEW` env in `build.yml`, default
-  `'true'` on Windows (ON); set to `'false'` to turn branch
-  pre-releases off (artifact only).
+  publishes and uploads an artifact — but never creates a pre-release
+  and never deletes older artifacts/pre-releases (those three steps are
+  main-only), so a branch build cannot delete main's newest pre-release.
 - The branch artifact is named `TransPeek-Windows-<run>-branch`
   (downloaded as `TransPeek-Windows-<run>-branch.zip`); main's artifact
   stays `TransPeek-Windows-v0.1`. The run number in the branch name
@@ -280,9 +260,10 @@ they were merged into this single doc on 2026-12-02, see §4.)
   Create the branch from latest `main` after the workflow change (or
   edit the workflow on the branch).
 - This standard applies to the current branch
-  (`feature/highlight-word`) AND every future feature branch. Verify it
-  with one push on the branch: CI runs, the `-branch` pre-release
-  appears on the Releases page, and nothing of main's is deleted.
+  (`feature/fast-read-rsvp`) AND every future feature branch. Verify it
+  with one push on the branch: CI runs and the `-branch`
+  artifact is downloadable from the run page; no pre-release appears
+  and nothing of main's is deleted.
 
 ### No signing in CI
 
@@ -300,8 +281,7 @@ they were merged into this single doc on 2026-12-02, see §4.)
 - The `TransPeek-Windows-v0.1` artifact is a CI build artefact (7-day
   retention, only the newest kept, no user notification). The
   pre-release `v0.1.4.<run>` is the direct download link (Releases
-  page); a feature branch gets the same via `v0.1.4.<run>-branch`.
-  A real stable release (0.1.4) is created manually later —
+  page). A real stable release (0.1.4) is created manually later —
   there is no `release.yml` in this repo yet.
 - **Saved pre-release (baseline):** a known-good build is saved as a
   separate pre-release whose tag has NO "v" — `0.1.4.<run>-saved`
@@ -413,19 +393,6 @@ setup changes.
   were updated in the same commit (`STRUCTURE_MAP.md`, `AGENTS.md`,
   `BUILD_FROM_ZERO.md`, `WINDOWS-v0.1-TESTING.md`,
   `FEATURES/FAST_READ.md`).
-
-- **2026-12-04 — Feature branches publish a pre-release too (Manh).**
-  A green `feature/**` build now publishes a pre-release tagged
-  `v0.1.4.<run>-branch` (zip `TransPeek-Windows-<run>-branch.zip`,
-  created with `--target <branch>` so the release points at the
-  branch), so a branch build is downloadable from the Releases page
-  without a manual upload. Cleanup deletes only older `-branch`
-  pre-releases whose target branch is the branch that just built
-  (releases API + `target_commitish` filter) — never main's, never
-  another branch's, never `-saved`. Same pattern as the Android repo
-  (SeeLess) and the mac repo, approved by Manh 2026-12-04. On/off
-  switch added 2026-12-05 (`PUBLISH_BRANCH_PREVIEW` env in `build.yml`,
-  default `'true'` on Windows).
 
 ## Liên kết
 
