@@ -10,7 +10,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TransPeek.Interop;
-using Windows.UI;
+// Alias rather than "using Windows.UI": both System.Drawing and
+// Windows.UI declare a Color class, and importing both namespaces
+// makes every Color.X reference ambiguous (CS0104, Build #309 —
+// same pattern as TransparentWindow.cs).
+using Color = Windows.UI.Color;
 using WinRT.Interop;
 
 namespace TransPeek.OnPage;
