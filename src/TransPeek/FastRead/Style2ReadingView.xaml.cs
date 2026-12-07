@@ -12,6 +12,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
@@ -24,6 +25,9 @@ public sealed partial class Style2ReadingView : UserControl
     // TextBlock has NO Background in WinUI (unlike WPF), so the line
     // text lives inside a Border and the highlight goes on the border.
     private readonly List<Border> _lineBorders = [];
+    // One word highlighter per line (range set in RefreshHighlight —
+    // only the current line gets a range).
+    private readonly List<TextHighlighter> _lineWordHighlighters = [];
     // Soft accent highlight for the current line (mac: accent at 0.18
     // opacity) — the same blue the app uses for accents (#0078D4).
     private static readonly Brush HighlightBrush =
@@ -186,6 +190,7 @@ public sealed partial class Style2ReadingView : UserControl
     private void RebuildLines()
     {
         _lineBorders.Clear();
+        _lineWordHighlighters.Clear();
         LinesPanel.Children.Clear();
         if (_viewModel is null || _viewModel.IsRsvpStyle)
             return;
@@ -202,6 +207,11 @@ public sealed partial class Style2ReadingView : UserControl
                 LineHeight = bodySize * 1.5,
                 TextWrapping = TextWrapping.Wrap,
             };
+            // Word highlight: one highlighter per line (range set in
+            // RefreshHighlight, only the current line gets a range).
+            var wordHighlighter = WordHighlight.Create();
+            block.TextHighlighters.Add(wordHighlighter);
+            _lineWordHighlighters.Add(wordHighlighter);
             // The border is the highlight surface (TextBlock has no
             // Background in WinUI) — a little padding so the highlight
             // does not hug the text, soft corners like the mac page.
@@ -228,6 +238,18 @@ public sealed partial class Style2ReadingView : UserControl
         var current = _viewModel.Style2CurrentLineIndex;
         for (var i = 0; i < _lineBorders.Count; i++)
             _lineBorders[i].Background = highlight && i == current ? HighlightBrush : null;
+        // Word highlight on the current line only (the word the player
+        // points at — first word of the unit); other lines clear. It
+        // stays visible even when the line highlight is off: it marks
+        // where reading stopped, so resume starts at the right word.
+        var wordInLine = _viewModel.CurrentWordIndexInLine;
+        for (var i = 0; i < _lineWordHighlighters.Count; i++)
+        {
+            var range = i == current
+                ? WordHighlight.Range(_viewModel.Style2Lines[i].Split(' '), wordInLine)
+                : (0, 0);
+            WordHighlight.Apply(_lineWordHighlighters[i], range);
+        }
     }
 
     /// <summary>Keep the focused line in view as Play advances it —

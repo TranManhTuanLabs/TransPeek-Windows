@@ -121,6 +121,20 @@ public sealed class RsvpReaderViewModel : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public RsvpSlide? CurrentSlide => _document.Slides.Count == 0 ? null : _document.Slides[_currentSlide];
+
+    /// <summary>Word the player points at (first word of the current unit).</summary>
+    public int CurrentWordIndex => _wordPlayer.CurrentWordIndex;
+
+    /// <summary>Index of the current word inside its line (Style 2).</summary>
+    public int CurrentWordIndexInLine
+    {
+        get
+        {
+            var word = _wordPlayer.CurrentWordIndex;
+            var line = _tokenMap.LineRange(_tokenMap.LineIndexForWord(word));
+            return word - line.StartWordIndex;
+        }
+    }
     public int CurrentSlideIndex => _currentSlide;
     public int SlideCount => _document.Slides.Count;
     public int TotalWords => _document.TotalWords;

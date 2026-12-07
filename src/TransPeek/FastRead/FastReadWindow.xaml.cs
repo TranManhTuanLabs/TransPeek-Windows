@@ -56,6 +56,9 @@ public sealed partial class FastReadWindow : Window
     /// the centered word so the pivot char's center lands exactly at
     /// the word area's center.</summary>
     private readonly TextBlock _measurer = new();
+    // Word highlight: one highlighter for the focus line, range
+    // updated in RenderSlide (Word layer, spec §8).
+    private readonly TextHighlighter _wordHighlighter = WordHighlight.Create();
     private bool _positioned;
     private bool _updatingProgress;
     /// <summary>Guards the control ValueChanged handlers while LoadText
@@ -78,6 +81,8 @@ public sealed partial class FastReadWindow : Window
     public FastReadWindow()
     {
         InitializeComponent();
+        // Word highlight lives on the focus line (created once, range per slide).
+        WordTextBlock.TextHighlighters.Add(_wordHighlighter);
         Title = "TransPeek — Fast Read RSVP";
         // Version right after Reading time, same format as the panel
         // footer (Manh 2026-11-19): "0.1.4 (build 192)", or just the
@@ -363,6 +368,7 @@ public sealed partial class FastReadWindow : Window
             PivotRun.Text = "";
             RightRun.Text = "";
             WordTextBlock.RenderTransform = null;
+            UpdateWordHighlight();
             return;
         }
         if (slide.PivotCharIndex >= 0 && slide.PivotCharIndex < slide.Text.Length)
@@ -381,6 +387,18 @@ public sealed partial class FastReadWindow : Window
             RightRun.Text = "";
             WordTextBlock.RenderTransform = null;
         }
+        UpdateWordHighlight();
+    }
+
+    // Word highlight: the word the player points at (first word of
+    // the unit) — its range inside the slide text.
+    private void UpdateWordHighlight()
+    {
+        var slide = _viewModel.CurrentSlide;
+        var range = slide is null
+            ? (0, 0)
+            : WordHighlight.Range(slide.Words, _viewModel.CurrentWordIndex - slide.StartWordIndex);
+        WordHighlight.Apply(_wordHighlighter, range);
     }
 
     private void AlignPivot(string text, int pivotIndex)
