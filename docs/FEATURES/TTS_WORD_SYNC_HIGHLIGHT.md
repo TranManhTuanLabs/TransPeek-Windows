@@ -238,6 +238,12 @@ audio read-along chưa tốt vì dấu phẩy ngắt nhịp.)
    `TextPattern.GetBoundingRectangles()` (UIA) thay cho `AXBoundsForRange`
    bên mac — app nào không cho khung thì rơi về chỉ tô cả đoạn (như mac).
    Kế hoạch thử bên mac là research dùng chung, không copy sang Windows.
+9. **Tự cuộn trang theo giọng (auto-scroll)** — để sau (Manh 2026-12-01,
+   ghi chú dùng chung 2 repo): đọc tới đoạn nằm ngoài màn hình thì tự
+   cuộn trang để highlight không trôi khỏi tầm nhìn. Chưa tìm khả năng
+   làm (UIA `ScrollIntoView`? cuộn theo khung đoạn?) và chưa quyết có nên
+   làm không (rủi ro giật / cướp cuộn của user). Ghi chú bên mac:
+   `docs/RESEARCH/tts-speechify-naturalreader/step2-trial-plan.md` §1/§6.
 
 ## 7. Đánh giá SwiftRead — nối tiếp hay đập đi xây lại (Manh 2026-11-29)
 
@@ -603,6 +609,23 @@ ngôn ngữ bên trong): Windows CHƯA CÓ đủ.** Đối chiếu code thật (
   mạng), đối chiếu với heuristic hiện có — chỉ dùng khi đã xác minh, không
   lấy tên từ trí nhớ hay trang thứ ba.
 
+**Bài học từ mac (Manh 2026-12-02, chỉ thị: khi Windows làm auto-switch thì
+nối CẢ đường icon click speak, không chỉ reader):** bên mac auto-switch đã
+chạy ngon trong reader (Full + Lite) vì reader dùng TTSDriver có segmenter,
+nhưng icon float vẫn KHÔNG đổi giọng — đường trên trang chạy code khác hẳn
+(ContinuousSpeakController → SpeechPlayer → speakContinuous, 1 utterance,
+1 giọng, nhận diện cả khối text), segmenter chưa bao giờ chạy ở đó. Manh đã
+duyệt khung nối riêng: sửa trong `SpeechPlayer.startTask()` — chia text thành
+đoạn theo ngôn ngữ rồi nói qua `speakContinuousSegments` (đang làm trên
+nhánh `feature/auto-switch-highlight`). **Windows phải nối luôn cả 2 đường
+ngay từ đầu:** (1) reader — qua WordPlayer / SystemSpeechPlayerAdapter (nói
+theo cụm, chia utterance theo đoạn ngôn ngữ); (2) icon click speak trên trang
+— `App.StartClickToListenAsync` → `SystemSpeechService.SpeakAsync` + chain
+`ContinuousListenController` (hôm nay cả chuỗi chain giữ 1 ngôn ngữ,
+`StartChain(paragraph, language, ...)`; nói theo đoạn trong chain cũng phải
+chia utterance theo đoạn ngôn ngữ). Đừng để reader đổi giọng mà icon không
+đổi — đúng cái hố mac vừa rơi vào.
+
 **Nguyên tắc chung (Manh 2026-11-29 21:03, đã ghi §7 mac, commit `38b61b7c`):
 TTS speak theo ngôn ngữ trong context, switch giọng cho đúng.** Giọng đi theo
 text đang đọc, không đi theo 1 ngôn ngữ cố định:
@@ -627,6 +650,79 @@ Tập TTS = {English (fallback)} ∪ {ngôn ngữ hệ thống} ∪ {source nế
 chắc thì không chuyển giọng, giữ giọng hiện tại. (Windows hôm nay chạy
 `DetectLanguage` toàn-text mỗi lần nạp text/bấm nghe — việc "chỉ chạy khi cần"
 là 1 phần của Lớp 2, chưa làm.)
+
+### 7.12 So sánh kiến trúc Mac — Mac KHÔNG tách 2 lớp song song (chat mac trả lời 04/12 06:08; đọc code thật repo mac main 63482fd + nhánh feature/auto-switch-highlight ff3ae27)
+
+**Mac làm thế nào:**
+- Reader: WordPlayer giữ con trỏ từ chung `currentTokenIdx`, 2 driver cùng interface `WordPlayerDriver` — TTSDriver (giọng là đồng hồ, nói 1 utterance/segment ngôn ngữ, báo từng từ qua callback) và WPMDriver (timer là đồng hồ, bước theo slide/line). ViewModel chỉ chọn 1 trong 2 tại 1 thời điểm (loa bật → TTS, loa tắt → WPM); đổi driver giữ nguyên con trỏ; pause giữ token, resume đọc lại từ đúng từ đó. Highlight đi theo con trỏ — bật loa thì tô từng từ theo giọng, tắt loa thì tô bước theo slide/line theo timer. KHÔNG có lớp timer chạy song song với giọng.
+- Trên trang: không dùng WordPlayer mà dùng SpeechPlayer + ContinuousSpeakController — chia tail text thành segment ngôn ngữ, nói qua `speakContinuousSegments`, mỗi từ callback về thì cập nhật `currentOffset` + forward `onWordRange`; từ range của từ đang nói suy ra câu + cụm, đọc lại frame AX chỉ khi câu/cụm đổi (cache). Hết 1 block thì nối sang block dưới. Cũng không có lớp timer — highlight theo giọng từng từ.
+- Giống Windows: con trỏ từ chung; segmenter chia theo từ, gom từ cùng ngôn ngữ thành 1 utterance = 1 giọng; enqueue tất cả utterance trước, `pre/postUtteranceDelay = 0`; resume từ đúng từ đã dừng; map vị trí nói → token bằng tìm nhị phân (`TokenIndexMap`).
+- Khác Windows: (1) đồng hồ của highlight: Mac = callback giọng (`willSpeakRangeOfSpeechString`) ở cả Reader lẫn trên trang; Windows = timer ước lượng theo WPM, giọng chỉ để nói + re-sync. (2) Driver luân phiên vs song song: Mac chọn 1 driver tại 1 thời điểm; Windows chạy cả 2 lớp cùng lúc. (3) Re-sync: Mac không cần — mỗi callback mang vị trí tuyệt đối (range → token) nên không lệch tích lũy; Windows cần re-sync ở mỗi `SpeechEnded` vì timer trôi. (4) Độ mịn: Mac bật loa thì highlight từng từ thật; tắt loa thì WPM driver chỉ bước theo slide/line (thô). Windows tô theo câu rồi từ/cụm bằng timer — mịn hơn Mac lúc tắt loa, nhưng là ước lượng. (5) On-page dùng player riêng trên Mac (SpeechPlayer + ContinuousSpeakController, range-based); Reader mới dùng WordPlayer (token-based). (6) Segmenter Mac: detect từng từ bằng `NLLanguageRecognizer` + heuristic — từ không chắc → giữ giọng trước; từ ≤3 chữ đọc thành "en" → giữ giọng trước, nhìn từ sau; từ 4 chữ cần từ sau xác nhận; fallback = ngôn ngữ toàn văn bản. Hint: en 2.0 vs vi 0.2; ngưỡng reliable 0.3, 0.5 với text ≤5 ký tự.
+
+**Mac đã tối ưu chưa — Windows nên học/tránh gì:**
+- Nói đã tối ưu (không giật khi switch giọng), nhưng highlight phụ thuộc hoàn toàn vào engine TTS — điểm yếu kiến trúc mà Windows đã tránh bằng lớp timer.
+- Nên học: (a) enqueue tất cả utterance trước + delay 0 — hệ thống chuẩn bị utterance sau trong lúc utterance trước đang phát, không có khoảng lặng khi đổi giọng; chaining qua `didFinish` sẽ thêm khoảng lặng. Trên Windows không có hàng đợi utterance native (mỗi `SpeakAsync` = dừng + tổng hợp + phát) nên tương đương là prefetch — tổng hợp trước segment tiếp theo trong lúc đang phát; hiện Windows chain nối qua `SpeechEnded` (đã test OK, Manh chưa phàn nàn giật) nên prefetch giữ làm phương án đầu tiên NẾU spike đo thấy khoảng ngắt nghe được, không làm trước. (b) Chia segment 1 lần lúc bắt đầu đọc — chi phí detect trả 1 lần. (c) Vị trí tuyệt đối, không đếm bước (range → token bằng tìm nhị phân). (d) Cache frame AX theo câu/cụm, chỉ đọc lại khi đổi câu. (e) Generation counter chống callback ma (task cũ thức dậy thấy generation đổi thì bỏ qua) — Windows đã có `_speakSessionEpoch` cho phiên nói; task timer khi làm lớp tô phải tôn trọng cùng epoch. (f) Mỗi segment mang rate riêng của ngôn ngữ đó (không dùng 1 rate chung) — để sau, chưa làm.
+- Nên tránh / điểm yếu Mac: (a) highlight chết đứng nếu engine không báo từng từ — provider mặc định không gọi callback bao giờ, chỉ Apple TTS override; provider "nói được nhưng không track" thì không fallback (fallback chỉ khi provider lỗi). Lợi thế thật của thiết kế Windows: lớp timer tô độc lập với engine, engine chỉ làm mốc re-sync. (b) Detect từng từ vẫn sai từ ngắn — đã chứng minh live trên v0.1.16 ("tra" đọc tiếng Anh cả 4 chỗ, "Match" viết hoa đọc tiếng Việt, "bro"/"max" đọc tiếng Việt, "hay"/"(con" đọc tiếng Anh); "Max" chỉ cứu được bằng word list, chạm luật no-hardcode. Windows dùng kiểu detect này thì test bằng text trộn thật sớm — test đơn vị không bắt được. (c) Mac không có re-sync ở biên segment trong Reader — callback lỡ 1 từ thì highlight nhảy cóc, không có cơ chế bắt lại (vị trí tuyệt đối nên không lệch tích lũy, nhưng mất 1 bước tô). Lớp re-sync ở `SpeechEnded` của Windows là lưới an toàn đáng giữ. (d) Chi phí segment tính lại khi resume (stop + chia lại + enqueue lại; ~2 lần gọi recognizer/từ) — chưa đo thấy chậm, Windows nên đo thời gian segment lúc bắt đầu/resume trên text dài. (e) Gate Pro còn cứng trong code Mac (`ProGate.wordSyncEnabled = true`, đang mở; nếu gate tắt thì Reader rơi về WPMDriver kể cả khi bật loa).
+
+**CPU/tải khi chạy autoswitch + highlight (số đã đo bên Mac):**
+- Log Diagnose CPU ngày 2026-12-03 (07:39→23:51, sampler 5 phút, file `cpu.log`, mặc định TẮT): idle 0.0–0.3% CPU, RAM ~20–25 MB; đỉnh 13.2% CPU lúc 10:35 (trùng lúc Manh test tốc độ đọc) và 89 MB RAM lúc 11:34; RAM lên lúc dùng rồi về lại ~20 MB → không rò rỉ; chiều/tối gần như 0.0%; app mở 5 lần trong ngày. 13.2% là của 1 nhân CPU (~1–2% toàn máy; 1 tab YouTube tốn 20–40% của 1 nhân để so sánh). Pháo giấy không gây lag.
+- Suy luận từ thiết kế (chưa đo trực tiếp): switch giọng gần như không tốn CPU lúc đang đọc — quyết định ngôn ngữ tính 1 lần lúc bắt đầu (segment chia sẵn), lúc phát chỉ là phát tiếng + 1 Task nhỏ hop lên MainActor cho mỗi từ (~8 Task/giây ở 500 WPM tối đa).
+- Caveat: log lấy mẫu mỗi 5 phút nên không bắt được burst ngắn (pháo 3.5–5 giây, khoảnh khắc switch giọng); mẫu 10:35 trùng thời gian test tốc độ nhưng không chứng minh được là do đó.
+- Cần theo dõi thêm (cả Mac lẫn Windows): (1) đọc trộn dài liên tục hàng giờ (log 03/12 chỉ là dùng rời rạc cả ngày) — bật Record diagnostics log trong lúc đọc trộn dài rồi xem `cpu.log` có tăng dần không; (2) thời gian segment lúc bắt đầu/resume trên text dài trộn; (3) độ trễ hop MainActor mỗi từ khi máy bận; (4) Windows đo riêng: độ lệch timer giữa 2 lần re-sync, và CPU của lớp timer khi text dài.
+- Chỗ chưa kiểm chứng (chat mac tự ghi): không chạy được app Mac trên VM Linux nên không có số đo runtime riêng; không xác minh được binary (`ProGate` hardcode true trong source); không đo được độ trễ switch giọng thực tế (chỉ có phản hồi định tính của Manh là "nghe ổn"); phần Windows trong so sánh dựa trên mô tả trong task, không đọc code Windows.
+
+### 7.13 Luật gộp con trỏ — 2 driver không xung đột + tiêu chí tối ưu để bắt đầu (Manh hỏi 04/12 06:27)
+
+**Đính chính (04/12):** WordPlayer hiện tại dùng timer làm fallback khi `spoken=false`, KHÔNG chạy song song với giọng — mẫu "2 driver song song" cho overlay là mở rộng, không phải copy y nguyên WordPlayer. Luật gộp dưới đây là phần mới bắt buộc để 2 driver không xung đột.
+
+**Luật gộp (single-writer + biên xác nhận đơn điệu tăng):**
+1. Timer là writer duy nhất viết liên tục vào con trỏ highlight; giọng không viết con trỏ, chỉ phát sự kiện `SpeechEnded` kèm biên segment đã xác nhận (chỉ số từ).
+2. Chỉ snap TIẾN, không bao giờ snap lùi: con trỏ = max(ước lượng timer, biên đã xác nhận).
+3. Timer chỉ được đi trong segment hiện tại — không vượt qua biên cuối segment khi segment đó còn đang phát (highlight không bao giờ hiện câu của segment sau khi giọng chưa tới).
+4. Mọi update con trỏ trên UI thread (timer tick + `SpeechEnded` đều marshal về UI queue; `SpeechEnded` đã marshal sẵn).
+5. Pause: timer dừng, con trỏ đóng băng; resume: timer chạy lại từ con trỏ, giọng nói lại từ segment chứa con trỏ; stop: cả 2 dừng, epoch++ để callback cũ không làm sống lại phiên đã chết.
+- Vì sao không xung đột: chỉ có 1 writer liên tục + biên xác nhận đơn điệu tăng + luật max → con trỏ không bao giờ nhảy lùi, không race (1 thread). Mac không gặp vấn đề này vì driver luân phiên (chọn 1 tại 1 thời điểm) — cái giá là highlight chết đứng khi engine không báo từ.
+
+**Mac có nên học theo không:** nên, dạng fallback — giữ highlight theo callback giọng làm chính (chính xác từng từ), thêm lớp timer fallback khi không có callback từ trong 1 ngưỡng (vd >1.5× thời lượng 1 từ kỳ vọng) thì timer tô thay, callback về lại thì re-sync về vị trí tuyệt đối; tức chọn driver ĐỘNG giữa chừng thay vì chọn 1 lần lúc bắt đầu. Không thay highlight chính xác bằng timer ước lượng.
+
+**Tiêu chí tối ưu để bắt đầu (Manh 04/12 06:27):**
+1. Autoswitch tự nhiên — segment theo ngôn ngữ (điểm đổi giọng rơi đúng chỗ ngắt tự nhiên) + giữ giọng cho đoạn quá ngắn/không chắc + prefetch nếu đo thấy ngắt + rate riêng theo ngôn ngữ (sau); giọng on-device nghe "máy" là giới hạn của engine, kiến trúc chỉ kiểm soát khoảng ngắt/cắt từ/thời điểm đổi giọng — giọng tự nhiên như người thật là việc cloud (Pro, BYOK) sau này.
+2. Highlight không cần quá chính xác — chỉ cần biết đang đọc tới word/sentence/line/paragraph nào: timer + re-sync là đủ; tô theo câu là đủ, từ là thử nghiệm; không cần cloud speech marks.
+3. Không lag khi chuẩn bị/trong/sau khi speak — trước: chia segment 1 lần lúc bắt đầu (đo latency trên text dài ở spike; detect Windows rẻ hơn recognizer của Mac nhưng vẫn phải đo), tổng hợp segment đầu rồi mới phát, chia segment trên thread nền; trong: prefetch nếu cần, tick timer nhẹ, đọc frame AX có cache theo câu; sau: `SpeechEnded` → dừng timer, gỡ highlight, giải phóng player, epoch chặn callback cũ.
+- **Kết luận: kiến trúc đủ tối ưu để bắt đầu** — phần còn lại là số đo thực nghiệm ở spike bước 0 (khung từ trên Chrome/Word, khoảng ngắt giữa 2 lần nói, latency chia segment trên text dài), không phải bài toán kiến trúc nữa.
+
+### 7.14 Bật/tắt tiếng + đổi tốc độ giữa chừng trong Read Full (kết luận từ code mac 04/12 07:12, main 63482fd)
+
+**Mac — bật/tắt tiếng giữa chừng: chỉ đổi driver, giữ đúng từ.** `toggleTTS()` đổi flag + stop nếu tắt; nếu đang playing thì pause rồi play(); `play()` chọn driver theo flag → `WordPlayer.play(with:from:)` detach driver cũ, giữ nguyên cursor (chỉ advance khi `from` non-nil — ở đây nil nên không đổi), start driver mới từ `currentTokenIdx`. Nên highlight + speak tiếp tục đúng từ đó, không đọc lại từ đầu, không nhảy.
+- Nhưng có 3 hệ quả thật: (a) từ đang nói bị cắt ngang và nói lại từ đầu từ đó (không resume giữa từ); đổi sang WPM thì slide/line hiện tại ở lại đủ 1 delay đầy đủ rồi mới bước tiếp (dwell lặp lại, không phải nhảy). (b) Khoảng lặng khi đổi driver: stop + chia lại segment (đồng bộ trên MainActor) + enqueue lại — dài bao nhiêu ms thì code không nói, cần test live. (c) Edge case: đang ở slide/line CUỐI mà toggle tiếng (hoặc đổi WPM) thì `play()` thấy restart → đọc lại từ đầu + reset `accumulatedSeconds`. Cần test live để xác nhận (cửa sổ hẹp: từ lúc slide cuối hiện tới lúc driver tự finish).
+
+**Mac — đổi tốc độ speak giữa chừng: KHÔNG hiệu lực ngay, chỉ từ lần play() sau.** Rate chỉ đọc 1 lần lúc `TTSDriver.play`, bake vào `utterance.rate`, enqueue TẤT CẢ upfront; không có observer áp lại rate cho utterance đã enqueue (`AVSpeechUtterance.rate` set lúc tạo, không đổi được sau khi enqueue). Đổi tốc độ speak giữa chừng → utterance đang phát + đã enqueue GIỮ rate cũ; rate mới chỉ có hiệu lực khi `play()` chạy lại (pause → resume, toggle tiếng, đổi WPM/chunk → rebuild, hoặc đọc mới). Muốn nghe tốc độ mới ngay thì pause rồi play lại.
+- `effectiveRate(for:)`: override theo ngôn ngữ nếu có, else `ttsSpeechRate` (default 1.0); `utterance.rate = 0.5 × rate`, clamp [0, 1].
+
+**Mac — đổi tốc độ read (WPM) giữa chừng: CÓ hiệu lực ngay (qua rebuild).** `wpm` didSet → `rebuildEngine(keepingWordAt: currentWordIndex)` → pause → rebuild engine + tokenMap + player mới với wpm mới, giữ đúng token → nếu đang playing thì play() lại. WPM mặc định 500, range 50–2000 step 50. Lưu ý: `TokenIndexMap.wpm` là `let` — cơ chế đổi tốc độ là rebuild map mới, không phải sửa wpm trên map cũ. Khi rebuild, driver WPM bắt đầu lại từ unit chứa token với delay đầy đủ (dwell lặp lại); driver TTS chia lại segment từ token, enqueue lại — từ đang nói bị cắt và nói lại. Edge case restart ở slide/line cuối cũng áp dụng.
+
+**Hai tốc độ độc lập, không khóa chung.** WPM (`rsvpWPM`, default 500) chỉ điều khiển pace của WPMDriver (timer); speak rate (`ttsSpeechRate` default 1.0 + override từng ngôn ngữ) chỉ điều khiển giọng. Không có chỗ nào ép hai tốc độ bằng nhau. Highlight đi theo driver đang chạy: bật tiếng → theo nhịp giọng (rate); tắt tiếng → theo nhịp timer (WPM).
+
+**Đính chính (chat mac 04/12):** comment trong `SpeakerButton.swift:146-151` đã cũ, không còn đúng — nói tốc độ speak "takes effect from the next slide/line" (đúng với mô hình cũ: nói theo từng slide/chunk, mỗi chunk đọc rate lúc bắt đầu), nhưng KHÔNG còn đúng với kiến trúc WordPlayer hiện tại (enqueue hết upfront, rate bake lúc `play()`). Đổi tốc độ speak giữa chừng hiện tại chỉ có hiệu lực từ lần `play()` sau, không phải từ slide/line sau. Đây là điểm duy nhất code thực tế khác với những gì chat mac từng nói trước đây.
+
+**Chưa kiểm chứng (cần test live bên mac):** khoảng lặng bao nhiêu ms khi toggle tiếng / đổi WPM giữa chừng; edge case restart ở slide/line cuối; cảm nhận thực tế khi đổi tốc độ speak giữa chừng (rate cũ giữ tới khi pause/resume — Manh có thể chưa từng để ý vì thường đổi tốc độ lúc pause hoặc trước khi đọc). Tất cả chỉ đọc source, không chạy được app Mac trên VM Linux.
+
+**Đối chiếu Windows (CHƯA kiểm chứng — cần đọc code thật khi khôi phục 7 file WordPlayer):**
+- Windows có thể khác mac ở điểm tốc độ speak: mỗi cụm là 1 lần gọi `SpeakAsync` riêng, mỗi lần gọi đọc lại `SpeechRate` hiện tại (`SystemSpeechService.SpeakAsync` set `SpeakingRate` theo setting mỗi lần gọi) — nên đổi tốc độ speak giữa chừng có thể có hiệu lực từ CỤM SAU, không phải chờ `play()` lại như mac. Cần đối chiếu code adapter + WordPlayer để xác nhận.
+- Edge case restart ở slide/line cuối: Windows "Play sau finish → về từ 0" — cần kiểm tra toggle tiếng / đổi WPM khi đang ở slide cuối có restart từ đầu như mac không.
+- Khoảng lặng khi toggle tiếng / đổi WPM giữa chừng trên Windows: đo khi test live bản nhánh.
+
+### 7.15 Phạm vi + quyền sở hữu timer + trạng thái công việc (cập nhật 05/12)
+
+**Phạm vi — trọng tâm là trên app khác, không phải in-app (Manh 04/12 06:51).** In-app read (Full/Lite/Nghỉ) đã handle highlight ngon — "ngon" nghĩa là xử lý dễ vì app mình quản lý (text + vẽ đều của mình). Mục đích của hướng tách lớp KHÔNG phải in-app; trọng tâm là highlight + speak TƯƠNG HỖ trên app khác (overlay) tối ưu nhất. Trên app khác: app không sở hữu text (frame phải lấy qua UIA, đắt + dễ cũ khi cuộn/di cửa sổ), overlay phải xuyên chuột + không cướp focus. Hệ quả cho thiết kế: (1) speak độc lập với highlight — speak không phụ thuộc frame, highlight hỏng thì vẫn đọc; (2) frame chỉ lấy khi đổi câu (cache theo câu/đoạn như mac), không query theo từng tick; (3) ẩn ngay khi cuộn/di cửa sổ, hiện lại khi đứng yên — không đuổi theo text; (4) thang fallback: khung từ → khung câu → khung đoạn → ẩn overlay, vẫn đọc. Kiến trúc tách lớp không đổi; spike bước 0 chứng minh đúng các điểm on-page.
+
+**Timer WPM là của mình, app khác không có (Manh 04/12 06:59).** App khác (Chrome/Word) không có timer, không biết gì về WPM hay highlight — nó chỉ là mặt để vẽ lên, và cho khung chữ qua UIA. Timer (lớp tô ước lượng theo WPM) chạy trong app mình, theo tốc độ giọng mình; giọng mình báo biên segment để re-sync. App khác không tham gia gì vào việc highlight hay speak cả. (Đã nói ở §7.9 đính chính 1 + §7.2: trên trang không có timer WPM kiểu RSVP — timer ở đây là timer ước lượng của lớp tô, chạy trong app mình.)
+
+**Nhìn qua ≠ test kỹ.** Highlight mac/win Manh mới nhìn qua, chưa test kỹ — "highlight được rồi" mới là cảm nhận ban đầu, chưa phải kết luận. Bản highlight reader Windows #295 vẫn chờ test kỹ theo checklist (Full 2 style, Nghỉ + Lite, pause/resume/seek); spike bước 0 đo thật thay vì nhìn qua rồi đoán.
+
+**Trạng thái Mac fallback (Manh chốt 04/12, đã báo chat mac 04/12 06:50 + nhắc lại 05/12 19:48).** Mac học theo dạng fallback, không thay thế: giữ highlight theo callback giọng làm chính (chính xác từng từ); thêm lớp timer fallback — đang đọc mà không có callback từ trong 1 ngưỡng thì timer tô thay, callback về lại thì re-sync về vị trí tuyệt đối; chọn driver ĐỘNG giữa chừng thay vì chọn 1 lần lúc bắt đầu. Không thay highlight chính xác bằng timer ước lượng. CHƯA LÀM — làm sau release v0.1.17; chat mac đã ghi nhận và sẽ cập nhật doc Mac (`docs/FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md`) + đưa vào list việc làm của Mac. Đóng băng main đã hết: Release #45 xanh (attempt 7, 25/25 bước), main bump 0.1.18 (`b3e5c81`), bản nháp v0.1.17 đã sửa xong chờ Publish, release.yml đã sửa xong (`09c2552`, bỏ 4 bước chạy lại test + tuist).
+
+**Trạng thái Windows.** Kiến trúc đã chốt (§7.13); chờ spike bước 0 trên nhánh `feature/onpage-highlight` (chưa tạo — báo trước khi tạo theo quy tắc + khôi phục 7 file WordPlayer local trước, bản local main đang thiếu). Doc Windows cập nhật tới §7.15 (05/12).
 
 ## Liên kết
 

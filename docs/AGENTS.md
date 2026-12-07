@@ -20,6 +20,15 @@
 - **Commit chỉ sửa docs (`docs/**`, `*.md`) KHÔNG trigger CI** (do `paths-ignore`).
   Muốn chạy lại build phải có thay đổi ở file code.
 - **Local phải đồng bộ mới nhất theo main trước khi đẩy** — tránh dùng code cũ.
+- **Trước khi gộp PR: sync main vào nhánh (Manh 2026-12-02, học theo mac):**
+  merge main → nhánh ở local rồi đẩy, giải quyết xung đột trên nhánh, CI
+  xanh trên nhánh rồi mới PR. Bài học PR #7: nút "Update branch" trên
+  GitHub bấm không được vì xung đột ở `ReadSelectionMonitor.cs` — nhánh
+  không sync được bằng nút bấm, 2 xung đột (TASK_QUEUE.md +
+  ReadSelectionMonitor.cs) phải gỡ lúc gộp mà cách gỡ chưa từng chạy CI
+  trên nhánh; Esc cũng phải copy tay 5 file sang nhánh chỉ vì nhánh kém
+  main. (Nút "Always suggest updating pull request branches" trên repo
+  vẫn OFF — sync bằng merge local, không qua nút GitHub.)
 - **Bản làm việc local có thể thiếu file sau merge qua trình duyệt** (bài học
   2026-11-21: bản main thiếu đúng 4 file của PR #3, bản nhánh này thiếu 2
   file + 6 file stale — merge qua trình duyệt không qua snapshot push nên
@@ -173,7 +182,7 @@
   hoa/thường. NGOẠI LỆ: slogan "Translate anywhere, Peek instantly!" — chỉ hoa T và P.
 - Manh dùng từ kỹ thuật / tiếng Anh sai thì **báo hoặc sửa cho đúng ngay lúc đó**.
 - Quyết định sản phẩm phải hỏi Manh trước, trừ khi anh liệt kê phương án và bảo Muse chọn.
-- **Doc workflow phải sync cập nhật mỗi khi thay đổi workflow (Manh 17/11):** sửa `.github/workflows/*` hay cấu hình test/build thì cập nhật `TEST-BUILD-WORKFLOW-GITHUB/GIT-CI-BUILD-SETUP.md` + `TEST-BUILD-WORKFLOW-GITHUB/BUILD-TEST-WORKFLOW-GITHUB-CI.md` trong cùng đợt, không dồn sang sau.
+- **Doc workflow phải sync cập nhật mỗi khi thay đổi workflow (Manh 17/11):** sửa `.github/workflows/*` hay cấu hình test/build thì cập nhật `docs/GIT-CI-BUILD-SETUP.md` trong cùng đợt, không dồn sang sau. (Gộp 1 doc duy nhất, Manh 2026-12-02 — trước đây là 2 doc trong 1 folder riêng.)
 
 ## 6. Tách module tính năng (mỗi tính năng 1 thư mục)
 
@@ -215,20 +224,23 @@
   thì kích hoạt trigger vào icon hiện tại.
 - Ghi đầy đủ hơn ở `ARCHITECTURE.md` §5 (nguyên tắc kiến trúc).
 
-## 9. Sửa lặp nhiều lần không ra thì làm bộ test + log + bắt lỗi + docs (Manh 22/11/2026)
+## 9. Sửa lặp nhiều lần không ra — thử 3-4-5 lần, tra cứu internet, hết cách mới dùng log chuẩn đoán (Manh 22/11/2026, SỬA 03/12/2026 02:37)
 
 - **Bài học (bug che loa panel #149→#164, 17–22/11):** mò số (nâng min card 150→218, 6 vòng)
   + đoán nguyên nhân bằng trí nhớ không sửa được bug — mỗi lần đoán sai tốn 1 run CI + 1 lượt
   test của Manh. Chỉ khi có log số thật (outer/client/min/baseline) mới biết đúng chỗ thiếu.
-- **Quy tắc:** một bug mà sửa 2–3 lần vẫn không ra thì DỪNG đoán — làm luôn: (1) **bộ test**
-  (test hồi quy cho logic trong Core; logic chỉ có ở UI thì checklist test tay rõ ràng);
-  (2) **bộ ghi log** (log số thật/trạng thái thật tại chỗ lỗi, ghi vào file log có đường mở
-  từ tray, không log bằng trí nhớ); (3) **sự kiện bắt lỗi** (log + toast/crash log khi lỗi
-  xảy ra, để lần sau có bằng chứng ngay); (4) **ghi docs liên quan** (nguyên nhân, giả thuyết
-  đã bác, bằng chứng, hướng sửa — vào doc tính năng + TASK_QUEUE + CHANGELOG).
-- **Áp dụng mọi repo** (Manh 22/11/2026): rule này có trong AGENTS.md của TransPeek (mac),
-  TransPeek-Windows, SeekZip + AGENTS.md chung của Muse — agent mới vào repo nào cũng đọc
-  được ngay, không học lại từ đầu.
+- **Quy tắc (SỬA 03/12/2026):** một bug thì thử sửa trực tiếp trước (đọc code thật tìm nguyên
+  nhân) **3-4-5 lần**. Vẫn không ra thì **tra cứu internet** (tài liệu chính chủ, hướng dẫn).
+  Hết cách rồi mới dùng đến **viết log chuẩn đoán** (log số thật/trạng thái thật tại chỗ lỗi,
+  ghi vào file log có đường mở từ tray/menu, không log bằng trí nhớ) — log là phương án cuối,
+  không phải thứ chờ trước khi sửa. Kèm theo: (1) **bộ test** (test hồi quy cho logic trong
+  Core; logic chỉ có ở UI thì checklist test tay rõ ràng); (2) **sự kiện bắt lỗi** (log +
+  toast/crash log khi lỗi xảy ra, để lần sau có bằng chứng ngay); (3) **ghi docs liên quan**
+  (nguyên nhân, giả thuyết đã bác, bằng chứng, hướng sửa — vào doc tính năng + TASK_QUEUE +
+  CHANGELOG).
+- **Áp dụng mọi repo** (Manh 22/11/2026, cập nhật 03/12/2026 cho cả Win + Android): rule này
+  có trong AGENTS.md của TransPeek (mac), TransPeek-Windows, SeekZip, SeeLess + AGENTS.md
+  chung của Muse — agent mới vào repo nào cũng đọc được ngay, không học lại từ đầu.
 
 ## Liên kết
 

@@ -8,14 +8,7 @@ name: Build
 # artifact on every code push too (always build — Manh 2026-11-18, no more
 # "[build-app]" gate: the repo is public so Actions minutes are free, and
 # forgetting the tag used to cost a whole second run).
-# Feature branches build + upload an artifact AND publish a pre-release
-# (tag v0.1.4.<run>-branch) — the branch pre-release is the direct
-# download link on the Releases page, so a branch build no longer needs
-# a manual download from the run page. A later build on the same branch
-# deletes only older pre-releases of THAT branch (filtered by the
-# release's target branch, never main's, never another branch's, never
-# -saved). The branch artifact is named TransPeek-Windows-<run>-branch
-# so it cannot be confused with main's TransPeek-Windows-v0.1.
+# Feature branches build + upload an artifact, and publish a branch pre-release when PUBLISH_BRANCH_PREVIEW is 'true' (default ON for Windows), otherwise artifact only — the branch artifact is named TransPeek-Windows-<run>-branch so it cannot be confused with main's TransPeek-Windows-v0.1.
 on:
   pull_request:
     branches: [main]
@@ -41,6 +34,14 @@ concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Branch pre-release on/off switch (Manh 2026-12-05)
+# 'true' = feature-branch pushes publish a branch pre-release (direct download, no login needed).
+# 'false' = branches only upload the Actions artifact (login needed). Windows default is ON:
+# the Windows machine is at the company and cannot log in to GitHub, so the public
+# pre-release is how test builds are downloaded there.
+env:
+  PUBLISH_BRANCH_PREVIEW: 'true'
+
 jobs:
   build:
     runs-on: windows-latest
@@ -51,6 +52,22 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      # Cache NuGet packages (Manh 2026-12-02): GitHub Actions cache is
+      # 10 GB PER REPO (not per account, and separate from the 500 MB
+      # artifact/Packages quota), so keeping this cache costs nothing.
+      # Runners are ephemeral - without a cache, `dotnet restore`
+      # re-downloads every package on every run (51s in Build #295, ~30%
+      # of the whole job). Key changes when any .csproj changes;
+      # restore-keys reuses the closest older cache so only new packages
+      # are downloaded. First run after this change is a cache MISS
+      # (still downloads, saves at the end); later runs hit the cache.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
       - name: Restore
         run: dotnet restore TransPeek.sln
       - name: Build
@@ -146,11 +163,11 @@ jobs:
       # (--target; the default would point at main). Only runs on pushes
       # to feature/** — never on main, never on pull_request events.
       - name: Zip published app for branch pre-release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        if: env.PUBLISH_BRANCH_PREVIEW == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
         shell: pwsh
         run: Compress-Archive -Path publish\* -DestinationPath TransPeek-Windows-${{ github.run_number }}-branch.zip
       - name: Create branch pre-release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        if: env.PUBLISH_BRANCH_PREVIEW == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -172,7 +189,7 @@ jobs:
       # deletes main's pre-releases, another branch's, or a -saved tag
       # (they do not match the -branch pattern).
       - name: Delete older branch pre-releases (keep only the newest of this branch)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        if: env.PUBLISH_BRANCH_PREVIEW == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
         shell: bash
         continue-on-error: true
         env:
