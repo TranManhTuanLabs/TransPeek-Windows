@@ -10,6 +10,7 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using TransPeek.Celebration;
 using TransPeek.Core.FocusTimer;
@@ -33,6 +34,12 @@ public sealed partial class PanelFastReadView : UserControl
     private readonly SystemSpeechService _speech = new();
 
     private string _sourceText = "";
+
+    // Celebration auto-exit (feature/celebration-confetti, step 2):
+    // 6 s after a manual read finishes, the panel unpins + closes —
+    // unless the user clicks or types inside it first (then the
+    // timer stops).
+    private readonly DispatcherTimer _autoExitTimer = new() { Interval = TimeSpan.FromSeconds(6) };
 
     /// <summary>The text the demo's "Read in:" buttons read (the
     /// text being translated). Set by the panel; both buttons are
@@ -77,6 +84,11 @@ public sealed partial class PanelFastReadView : UserControl
     /// one is running, before invoking this.</summary>
     public Action? OnOpenInWindow { get; set; }
 
+    /// <summary>Called when the auto-exit fires (a manual read
+    /// finished 6 s ago with no interaction inside): the panel unpins
+    /// + closes itself (wired by the panel window).</summary>
+    public Action? OnAutoExit { get; set; }
+
     /// <summary>Called when the compact view wants to toggle the
     /// panel size (its Maximize button): the panel toggles between
     /// default and max size.</summary>
@@ -93,6 +105,21 @@ public sealed partial class PanelFastReadView : UserControl
             AlignDemoPivot();
             Refresh();
         };
+        _autoExitTimer.Tick += (_, _) =>
+        {
+            _autoExitTimer.Stop();
+            // Only exit while the finished read is still showing in
+            // this tab — a replay, a new read, or leaving the tab
+            // cancels the exit.
+            if (Visibility == Visibility.Visible && _boundViewModel?.IsFinished == true
+                && _store?.PanelReadingViewModel == _boundViewModel)
+                OnAutoExit?.Invoke();
+        };
+        // Any click / key inside this tab in the 6 s after a finish
+        // cancels the auto-exit (keys also arrive via HandleKey).
+        PreviewKeyDown += (_, _) => CancelAutoExit();
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => CancelAutoExit()), true);
+        Unloaded += (_, _) => CancelAutoExit();
     }
 
     private void OnStoreChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -107,6 +134,7 @@ public sealed partial class PanelFastReadView : UserControl
         if (_store is null)
             return;
         _loading = true;
+        CancelAutoExit();
         var reading = _store.PanelReadingViewModel is not null;
         DemoGrid.Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
         ReadingGrid.Visibility = reading ? Visibility.Visible : Visibility.Collapsed;
@@ -156,19 +184,39 @@ public sealed partial class PanelFastReadView : UserControl
 
     private void OnBoundViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(RsvpReaderViewModel.IsFinished)
-            && _boundViewModel?.IsFinished == true)
+        if (e.PropertyName != nameof(RsvpReaderViewModel.IsFinished))
+            return;
+        if (_boundViewModel?.IsFinished == true)
         {
             if (_store?.PanelReadingIsReminder == true)
                 // Reminder read: the countdown starts now (confetti
                 // before it comes in step 3).
                 _store.StartPanelReminderCountdown();
             else
-                // Manual read: confetti over the panel (auto-exit
-                // comes in step 2).
+            {
+                // Manual read: confetti over the panel, then
+                // auto-exit in 6 s unless the user interacts.
                 CelebrationConfetti.Show(ConfettiHost);
+                StartAutoExit();
+            }
+        }
+        else
+        {
+            // Replay (or a new text) un-finishes the read: no exit.
+            CancelAutoExit();
         }
     }
+
+    /// <summary>Celebration auto-exit (step 2, mac): unpin + close
+    /// the panel 6 s after a manual read finishes. Any click / key
+    /// inside cancels it for good — the timer never re-counts.</summary>
+    private void StartAutoExit()
+    {
+        _autoExitTimer.Stop();
+        _autoExitTimer.Start();
+    }
+
+    private void CancelAutoExit() => _autoExitTimer.Stop();
 
     /// <summary>Forward a key to the lite reader (Space / arrows /
     /// R). Returns true when the reader handled it. Esc is NOT handled
@@ -180,6 +228,9 @@ public sealed partial class PanelFastReadView : UserControl
     /// is visible).</summary>
     public bool HandleKey(Windows.System.VirtualKey key, object? focusedElement)
     {
+        // Celebration auto-exit (step 2): any key forwarded to the
+        // lite reader in the 6 s after a finish cancels it.
+        CancelAutoExit();
         if (_store?.PanelReminderCountdown is not null)
         {
             // Enter confirms Done whenever the countdown (and its Done
