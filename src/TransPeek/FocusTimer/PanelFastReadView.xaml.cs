@@ -41,6 +41,10 @@ public sealed partial class PanelFastReadView : UserControl
     // timer stops).
     private readonly DispatcherTimer _autoExitTimer = new() { Interval = TimeSpan.FromSeconds(6) };
 
+    // Celebration before the rest countdown (step 3): confetti for
+    // ~5 s after a reminder read finishes, then the countdown.
+    private readonly DispatcherTimer _celebrationTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+
     /// <summary>The text the demo's "Read in:" buttons read (the
     /// text being translated). Set by the panel; both buttons are
     /// disabled while it is empty.</summary>
@@ -120,6 +124,16 @@ public sealed partial class PanelFastReadView : UserControl
         PreviewKeyDown += (_, _) => CancelAutoExit();
         AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => CancelAutoExit()), true);
         Unloaded += (_, _) => CancelAutoExit();
+        _celebrationTimer.Tick += (_, _) =>
+        {
+            _celebrationTimer.Stop();
+            // Only start the countdown while the same reminder read
+            // is still finished — replay or closing in those 5 s
+            // cancels it.
+            if (_boundViewModel?.IsFinished == true && _store?.PanelReadingViewModel == _boundViewModel)
+                _store.StartPanelReminderCountdown();
+        };
+        Unloaded += (_, _) => _celebrationTimer.Stop();
     }
 
     private void OnStoreChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -135,6 +149,7 @@ public sealed partial class PanelFastReadView : UserControl
             return;
         _loading = true;
         CancelAutoExit();
+        _celebrationTimer.Stop();
         var reading = _store.PanelReadingViewModel is not null;
         DemoGrid.Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
         ReadingGrid.Visibility = reading ? Visibility.Visible : Visibility.Collapsed;
@@ -189,9 +204,14 @@ public sealed partial class PanelFastReadView : UserControl
         if (_boundViewModel?.IsFinished == true)
         {
             if (_store?.PanelReadingIsReminder == true)
-                // Reminder read: the countdown starts now (confetti
-                // before it comes in step 3).
-                _store.StartPanelReminderCountdown();
+            {
+                // Reminder read: confetti for ~5 s, then the
+                // countdown (step 3, mac). Replay / close in those
+                // 5 s cancels it.
+                CelebrationConfetti.Show(ConfettiHost);
+                _celebrationTimer.Stop();
+                _celebrationTimer.Start();
+            }
             else
             {
                 // Manual read: confetti over the panel, then
@@ -202,8 +222,10 @@ public sealed partial class PanelFastReadView : UserControl
         }
         else
         {
-            // Replay (or a new text) un-finishes the read: no exit.
+            // Replay (or a new text) un-finishes the read: no exit,
+            // no countdown.
             CancelAutoExit();
+            _celebrationTimer.Stop();
         }
     }
 
