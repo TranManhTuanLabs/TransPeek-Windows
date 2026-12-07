@@ -22,6 +22,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TransPeek.Celebration;
 using TransPeek.Core.Settings;
 using TransPeek.Interop;
 using TransPeek.Services;
@@ -323,6 +324,10 @@ public sealed partial class FastReadWindow : Window
             CompletionText.Text = completion;
             ShareRowBuilder.Populate(CompletionShareRowPanel, _viewModel.ShareText);
             CompletionPanel.Visibility = Visibility.Visible;
+            // Celebration (feature/celebration-confetti): confetti
+            // over the window when a read finishes (auto-exit is
+            // step 2, not here).
+            CelebrationConfetti.Show(ConfettiHost);
         }
         else
         {

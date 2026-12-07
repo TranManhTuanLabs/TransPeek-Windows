@@ -11,6 +11,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TransPeek.Celebration;
 using TransPeek.Core.FocusTimer;
 using TransPeek.FastRead;
 using TransPeek.Services;
@@ -157,7 +158,16 @@ public sealed partial class PanelFastReadView : UserControl
     {
         if (e.PropertyName == nameof(RsvpReaderViewModel.IsFinished)
             && _boundViewModel?.IsFinished == true)
-            _store?.StartPanelReminderCountdown();
+        {
+            if (_store?.PanelReadingIsReminder == true)
+                // Reminder read: the countdown starts now (confetti
+                // before it comes in step 3).
+                _store.StartPanelReminderCountdown();
+            else
+                // Manual read: confetti over the panel (auto-exit
+                // comes in step 2).
+                CelebrationConfetti.Show(ConfettiHost);
+        }
     }
 
     /// <summary>Forward a key to the lite reader (Space / arrows /
