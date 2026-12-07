@@ -61,11 +61,11 @@ public static class CelebrationConfetti
     /// <summary>Show a burst over the host element, random style
     /// (never the last one). Fire-and-forget: the layer detaches
     /// itself when the burst ends.</summary>
-    public static void Show(UIElement host)
+    public static void Show(FrameworkElement host)
         => Show(host, PickStyle(Random.Shared, _lastStyle));
 
     /// <summary>Show a burst of the given style over the host.</summary>
-    public static void Show(UIElement host, CelebrationStyle style)
+    public static void Show(FrameworkElement host, CelebrationStyle style)
     {
         var width = host.ActualWidth;
         var height = host.ActualHeight;
