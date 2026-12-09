@@ -36,7 +36,9 @@
 //      transparent instead of a white box.
 //
 // Only the trigger icon uses the full transparent setup (it is the only
-// window that must be a bare circle). The panel tried stripping its
+// window that must be a bare circle). The on-page overlay uses the same
+// setup minus step 4 (blur): the glass darkening would veil the whole
+// monitor (build #311). The panel tried stripping its
 // frame bits too (che-loa fix 2026-11-23) but went back to its frame
 // (Manh 2026-11-23: only 2 px recovered, rounded corners / shadow /
 // sharp pin lost) — the frame is now carried in the panel's
@@ -76,8 +78,10 @@ internal static class TransparentWindow
     /// <summary>Make a WinUI window truly transparent (per-pixel alpha)
     /// with no frame, outline or shadow. Idempotent per HWND — a second
     /// call for the same window is a no-op. Returns false when the
-    /// window has no handle yet (the caller may retry on Loaded).</summary>
-    public static bool MakeTransparent(Window window)
+    /// window has no handle yet (the caller may retry on Loaded).
+    /// enableBlurBehind=false skips the DWM blur step (the overlay
+    /// only: the glass darkening would cover the whole monitor).</summary>
+    public static bool MakeTransparent(Window window, bool enableBlurBehind = true)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         if (hwnd == IntPtr.Zero)
@@ -111,14 +115,21 @@ internal static class TransparentWindow
             // 3. Strip the frame bits (the real shadow/outline source).
             WindowHelpers.StripWindowFrame(hwnd);
 
-            // 4. DWM alpha composition over the whole client area.
-            var blurBehind = new NativeMethods.DWM_BLURBEHIND
+            // 4. DWM alpha composition over the whole client area —
+            // skipped for the overlay: the glass darkens the backdrop,
+            // invisible on a 30 px icon but a dim veil over a full
+            // monitor (build #311). Transparency then rests on steps
+            // 5 (transparent backdrop) + 6 (black clear) alone.
+            if (enableBlurBehind)
             {
-                dwFlags = NativeMethods.DWM_BB_ENABLE,
-                fEnable = true,
-                hRgnBlur = IntPtr.Zero,
-            };
-            NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind);
+                var blurBehind = new NativeMethods.DWM_BLURBEHIND
+                {
+                    dwFlags = NativeMethods.DWM_BB_ENABLE,
+                    fEnable = true,
+                    hRgnBlur = IntPtr.Zero,
+                };
+                NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind);
+            }
 
             // Suppress the faint 1 px accent border Win11 draws around
             // top-level windows.

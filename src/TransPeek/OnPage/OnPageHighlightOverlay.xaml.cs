@@ -46,7 +46,11 @@ public sealed partial class OnPageHighlightOverlay : Window
     {
         if (_transparentApplied)
             return;
-        if (!TransparentWindow.MakeTransparent(this))
+        // No blur-behind here: the recipe's glass step darkens the whole
+        // monitor behind the overlay (build #311). Backdrop + black
+        // clear carry the transparency; LAYERED + TRANSPARENT below
+        // carry the click-through.
+        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: false))
         {
             OnPageSpikeLog.AppendLine("[Overlay] MakeTransparent failed");
             return;
@@ -60,7 +64,7 @@ public sealed partial class OnPageHighlightOverlay : Window
             NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         var applied = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         _transparentApplied = true;
-        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)}");
+        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=False");
     }
 
     // Draw the probed word frames over the given monitor (physical pixels).
