@@ -1,14 +1,21 @@
 // Celebration confetti (feature/celebration-confetti, mac parity:
 // ConfettiView.swift): 3 self-drawn styles, random, never repeating
-// the last one — shootUp (party-popper burst from below), classicFall
-// (paper falling straight from above), classicShootUp (the old
-// upward burst). The new style has no earth-yellow / yellow; the two
-// classics keep the original palette with them. No Lottie (Manh
-// 2026-12-03): particles are Composition SpriteVisuals, animated by
-// the compositor at 60 FPS independent of the UI thread (Microsoft
-// Learn: "Composition animations for WinUI"). The layer never takes
-// input (the host is IsHitTestVisible=false) and never steals focus
-// (it lives inside the existing window, no new window).
+// the last one — Fountain (party-popper burst from below, 3 fountains
+// across the bottom), FallingPetals (paper and ribbons drifting down),
+// FloatingEmbers (slow dreamy rise). Shapes follow mac: circles, gold
+// stars, fluttering ribbons, rounded paper, dots. Redesign 2026-12-09
+// (Manh test #308: all rectangles looked childish; the fall hitched
+// mid-frame; one burst was a narrow phone-like column; peaks only
+// reached mid-screen): the old port dropped mac's stars and ribbons,
+// its fall had a mid waypoint, its shoot-up spawned in the center
+// column only and peaked at 25–65% height — mac peaks at 70–100%.
+// Each particle is two nested visuals: the outer rides the flight
+// path, the inner sways and tumbles, so the motion stays floaty.
+// No Lottie (Manh 2026-12-03): particles are Composition ShapeVisuals
+// (API names verified on Microsoft Learn before writing), animated by
+// the compositor at 60 FPS independent of the UI thread. The layer
+// never takes input (the host is IsHitTestVisible=false) and never
+// steals focus (it lives inside the existing window, no new window).
 
 using System.Numerics;
 using Microsoft.UI.Composition;
@@ -20,9 +27,9 @@ namespace TransPeek.Celebration;
 /// <summary>The three confetti styles (mac ConfettiView.swift).</summary>
 public enum CelebrationStyle
 {
-    ShootUp,
-    ClassicFall,
-    ClassicShootUp,
+    Fountain,
+    FallingPetals,
+    FloatingEmbers,
 }
 
 public static class CelebrationConfetti
@@ -55,6 +62,9 @@ public static class CelebrationConfetti
         (0x00, 0x89, 0x7B), // teal
     ];
 
+    // Gold for the stars (mac ConfettiView.swift: 0.95, 0.72, 0.08).
+    private static readonly (byte R, byte G, byte B) Gold = (0xF2, 0xB8, 0x14);
+
     // Last style shown — the next pick never repeats it (mac).
     private static CelebrationStyle? _lastStyle;
 
@@ -81,7 +91,7 @@ public static class CelebrationConfetti
         // particle animation ends, so cleanup needs no timer.
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         var random = Random.Shared;
-        var palette = style == CelebrationStyle.ShootUp ? NewPalette : ClassicPalette;
+        var palette = style == CelebrationStyle.Fountain ? NewPalette : ClassicPalette;
         for (var i = 0; i < ParticleCount; i++)
             container.Children.InsertAtTop(CreateParticle(compositor, random, style, palette, width, height));
         ElementCompositionPreview.SetElementChildVisual(host, container);
@@ -106,9 +116,9 @@ public static class CelebrationConfetti
     {
         var styles = new[]
         {
-            CelebrationStyle.ShootUp,
-            CelebrationStyle.ClassicFall,
-            CelebrationStyle.ClassicShootUp,
+            CelebrationStyle.Fountain,
+            CelebrationStyle.FallingPetals,
+            CelebrationStyle.FloatingEmbers,
         };
         CelebrationStyle pick;
         do
@@ -119,105 +129,260 @@ public static class CelebrationConfetti
         return pick;
     }
 
-    // One particle: a small colored rectangle whose Offset (path),
-    // RotationAngle (spin) and Opacity (fade out at the end) are
-    // keyframed by the compositor — the UI thread does nothing
-    // while the burst plays.
-    private static SpriteVisual CreateParticle(
+    // Particle kinds — mac has circle/rectangle/star/ribbon; Windows
+    // adds a tiny dot for the ember style.
+    private enum ParticleKind { Circle, Paper, Star, Ribbon, Dot }
+
+    // One particle: the outer visual rides the flight path and fades,
+    // the inner shape visual sways and tumbles — the two motions stay
+    // independent, so the flight never looks stiff.
+    private static ContainerVisual CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
         (byte R, byte G, byte B)[] palette, double width, double height)
     {
-        var color = palette[random.Next(palette.Length)];
-        var visual = compositor.CreateSpriteVisual();
-        visual.Brush = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B));
-        var w = (float)(5 + random.NextDouble() * 4);
-        var h = (float)(8 + random.NextDouble() * 6);
-        visual.Size = new Vector2(w, h);
-        visual.CenterPoint = new Vector3(w / 2, h / 2, 0);
-        visual.RotationAxis = new Vector3(0, 0, 1);
+        var (kind, color, size, duration, delay, sway, spin) = RollParticle(random, style, palette);
+        var outer = compositor.CreateContainerVisual();
+        var inner = CreateShape(compositor, random, kind, color, size);
+        outer.Children.InsertAtTop(inner);
 
-        var (keyframes, offsetAnimation, duration) = style switch
+        var (start, flight) = style switch
         {
-            CelebrationStyle.ShootUp => ShootUpPath(compositor, random, width, height),
-            CelebrationStyle.ClassicFall => FallPath(compositor, random, width, height),
-            _ => ClassicShootUpPath(compositor, random, width, height),
+            CelebrationStyle.Fountain => FountainPath(compositor, random, width, height),
+            CelebrationStyle.FallingPetals => FallPath(compositor, random, width, height),
+            _ => EmberPath(compositor, random, width, height),
         };
-        visual.Offset = keyframes[0];
-        visual.StartAnimation("Offset", offsetAnimation);
+        flight.Duration = duration;
+        flight.DelayTime = delay;
+        outer.Offset = start;
+        outer.StartAnimation("Offset", flight);
 
-        // Spin while flying (radians), then fade out at the end.
-        var spin = compositor.CreateScalarKeyFrameAnimation();
-        spin.Duration = duration;
-        spin.InsertKeyFrame(0f, 0f);
-        spin.InsertKeyFrame(1f, (float)((random.NextDouble() < 0.5 ? -1 : 1) * (4 + random.NextDouble() * 4) * Math.PI));
-        visual.StartAnimation("RotationAngle", spin);
-
+        // Hold full opacity, then fade out at the end.
         var fade = compositor.CreateScalarKeyFrameAnimation();
         fade.Duration = duration;
+        fade.DelayTime = delay;
         fade.InsertKeyFrame(0f, 1f);
-        fade.InsertKeyFrame(0.8f, 1f);
+        fade.InsertKeyFrame(0.75f, 1f);
         fade.InsertKeyFrame(1f, 0f);
-        visual.StartAnimation("Opacity", fade);
+        outer.StartAnimation("Opacity", fade);
+
+        // One smooth sway out and back (mac sway is a sine on x).
+        var swayAnimation = compositor.CreateVector3KeyFrameAnimation();
+        swayAnimation.Duration = duration;
+        swayAnimation.DelayTime = delay;
+        swayAnimation.InsertKeyFrame(0f, Vector3.Zero);
+        swayAnimation.InsertKeyFrame(0.5f, new Vector3(sway, 0, 0));
+        swayAnimation.InsertKeyFrame(1f, Vector3.Zero);
+        inner.StartAnimation("Offset", swayAnimation);
+
+        // Tumble in place (dots are round, nothing to tumble).
+        if (spin != 0f)
+        {
+            var startAngle = (float)(random.NextDouble() * 2 * Math.PI);
+            var spinAnimation = compositor.CreateScalarKeyFrameAnimation();
+            spinAnimation.Duration = duration;
+            spinAnimation.DelayTime = delay;
+            spinAnimation.InsertKeyFrame(0f, startAngle);
+            spinAnimation.InsertKeyFrame(1f, startAngle + spin);
+            inner.RotationAngle = startAngle;
+            inner.StartAnimation("RotationAngle", spinAnimation);
+        }
+
+        return outer;
+    }
+
+    // Roll one particle's traits (mac ConfettiView.swift): shape mix,
+    // size, flight time, stagger delay, sway, tumble.
+    private static (ParticleKind Kind, (byte R, byte G, byte B) Color, float Size,
+        TimeSpan Duration, TimeSpan Delay, float Sway, float Spin)
+        RollParticle(Random random, CelebrationStyle style, (byte R, byte G, byte B)[] palette)
+    {
+        var roll = random.NextDouble();
+        var kind = style switch
+        {
+            CelebrationStyle.Fountain => roll < 0.20 ? ParticleKind.Star
+                : roll < 0.40 ? ParticleKind.Ribbon
+                : random.Next(2) == 0 ? ParticleKind.Circle : ParticleKind.Paper,
+            CelebrationStyle.FallingPetals => roll < 0.10 ? ParticleKind.Star
+                : roll < 0.35 ? ParticleKind.Ribbon
+                : roll < 0.60 ? ParticleKind.Circle
+                : roll < 0.75 ? ParticleKind.Dot : ParticleKind.Paper,
+            _ => roll < 0.15 ? ParticleKind.Star
+                : roll < 0.25 ? ParticleKind.Ribbon
+                : roll < 0.55 ? ParticleKind.Dot
+                : roll < 0.85 ? ParticleKind.Circle : ParticleKind.Paper,
+        };
+        var color = kind == ParticleKind.Star ? Gold : palette[random.Next(palette.Length)];
+        var size = kind switch
+        {
+            ParticleKind.Star => (float)(10 + random.NextDouble() * 6),
+            ParticleKind.Ribbon => (float)(28 + random.NextDouble() * 14),
+            ParticleKind.Dot => (float)(3 + random.NextDouble() * 2),
+            _ => (float)(6 + random.NextDouble() * 6),
+        };
+
+        double durationSeconds;
+        double delaySeconds;
+        switch (style)
+        {
+            case CelebrationStyle.Fountain:
+                durationSeconds = kind == ParticleKind.Ribbon
+                    ? 1.5 + random.NextDouble()
+                    : 1.2 + random.NextDouble() * 0.8;
+                delaySeconds = random.NextDouble() * 0.5;
+                break;
+            case CelebrationStyle.FallingPetals:
+                durationSeconds = 2.5 + random.NextDouble() * 1.5;
+                delaySeconds = random.NextDouble() * 0.6;
+                break;
+            default:
+                durationSeconds = 4.0 + random.NextDouble();
+                delaySeconds = random.NextDouble() * 0.8;
+                break;
+        }
+
+        var sway = kind == ParticleKind.Ribbon
+            ? (float)(20 + random.NextDouble() * 25)
+            : style == CelebrationStyle.FloatingEmbers
+                ? (float)(8 + random.NextDouble() * 12)
+                : (float)(10 + random.NextDouble() * 20);
+        if (random.Next(2) == 0)
+            sway = -sway;
+        var spin = kind switch
+        {
+            ParticleKind.Ribbon => (float)((random.NextDouble() * 180 - 90) * Math.PI / 180),
+            ParticleKind.Dot => 0f,
+            _ => (float)((random.NextDouble() < 0.5 ? -1 : 1) * (360 + random.NextDouble() * 360) * Math.PI / 180),
+        };
+        return (kind, color, size,
+            TimeSpan.FromSeconds(durationSeconds), TimeSpan.FromSeconds(delaySeconds),
+            sway, spin);
+    }
+
+    // One shape visual, drawn around its own center so the tumble
+    // spins it in place.
+    private static ShapeVisual CreateShape(
+        Compositor compositor, Random random, ParticleKind kind,
+        (byte R, byte G, byte B) color, float size)
+    {
+        var brush = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B));
+        var visual = compositor.CreateShapeVisual();
+        switch (kind)
+        {
+            case ParticleKind.Circle:
+            case ParticleKind.Dot:
+                // Round piece (mac circle).
+                var radius = size / 2;
+                var ellipse = compositor.CreateEllipseGeometry();
+                ellipse.Center = new Vector2(radius, radius);
+                ellipse.Radius = new Vector2(radius, radius);
+                visual.Shapes.Append(FilledShape(compositor, ellipse, brush));
+                visual.Size = new Vector2(size, size);
+                break;
+            case ParticleKind.Star:
+                // Gold 4-point sparkle: two crossed rounded bars. Mac's
+                // star is a 5-point path — no path geometry without
+                // Win2D, so a tumbling cross reads as a sparkle here.
+                var t = size * 0.3f;
+                var barV = compositor.CreateRoundedRectangleGeometry();
+                barV.Offset = new Vector2((size - t) / 2, 0);
+                barV.Size = new Vector2(t, size);
+                barV.CornerRadius = new Vector2(t / 2, t / 2);
+                visual.Shapes.Append(FilledShape(compositor, barV, brush));
+                var barH = compositor.CreateRoundedRectangleGeometry();
+                barH.Offset = new Vector2(0, (size - t) / 2);
+                barH.Size = new Vector2(size, t);
+                barH.CornerRadius = new Vector2(t / 2, t / 2);
+                visual.Shapes.Append(FilledShape(compositor, barH, brush));
+                visual.Size = new Vector2(size, size);
+                break;
+            case ParticleKind.Ribbon:
+                // Long fluttering streamer (mac ribbon is a stroked wave
+                // — no path geometry without Win2D, so a thin capsule
+                // that sways wide and tumbles slowly).
+                var w = 3.5f;
+                var strip = compositor.CreateRoundedRectangleGeometry();
+                strip.Offset = new Vector2((size - w) / 2, 0);
+                strip.Size = new Vector2(w, size);
+                strip.CornerRadius = new Vector2(w / 2, w / 2);
+                visual.Shapes.Append(FilledShape(compositor, strip, brush));
+                visual.Size = new Vector2(size, size);
+                break;
+            default:
+                // Rounded paper (mac rectangle, corners softened).
+                var pw = size;
+                var ph = size * (0.7f + (float)random.NextDouble() * 0.3f);
+                var paper = compositor.CreateRoundedRectangleGeometry();
+                paper.Offset = new Vector2(0, 0);
+                paper.Size = new Vector2(pw, ph);
+                var r = Math.Min(pw, ph) * 0.4f;
+                paper.CornerRadius = new Vector2(r, r);
+                visual.Shapes.Append(FilledShape(compositor, paper, brush));
+                visual.Size = new Vector2(pw, ph);
+                break;
+        }
+        visual.CenterPoint = new Vector3(visual.Size.X / 2, visual.Size.Y / 2, 0);
+        visual.RotationAxis = new Vector3(0, 0, 1);
         return visual;
     }
 
-    // Burst from below (mac shootUp): up fast, arc, fall below the
-    // window. Flies 1.2–2.0s, done in 3.5s.
-    private static (Vector3[] Keyframes, Vector3KeyFrameAnimation Animation, TimeSpan Duration) ShootUpPath(
+    // Sprite shape filled with one color.
+    private static CompositionSpriteShape FilledShape(
+        Compositor compositor, CompositionGeometry geometry, CompositionColorBrush brush)
+    {
+        var shape = compositor.CreateSpriteShape(geometry);
+        shape.FillBrush = brush;
+        return shape;
+    }
+
+    // Fountain burst (mac shootUp): 3 fountains across the bottom, wide
+    // spread, arc up near the top (mac peak 0.7–1.0), then fall below.
+    private static (Vector3 Start, Vector3KeyFrameAnimation Flight) FountainPath(
         Compositor compositor, Random random, double width, double height)
     {
-        var x0 = (float)(random.NextDouble() * width);
-        var peak = (float)(height * (0.25 + random.NextDouble() * 0.4));
-        var drift = (float)((random.NextDouble() - 0.5) * width * 0.6);
-        var duration = TimeSpan.FromSeconds(2.8 + random.NextDouble() * 0.7);
+        var fountains = new[] { 1.0 / 6, 0.5, 5.0 / 6 };
+        var fx = (float)(width * fountains[random.Next(fountains.Length)]
+            + (random.NextDouble() - 0.5) * width * 0.16);
+        var drift = (float)((random.NextDouble() - 0.5) * width * 0.5);
+        var peak = (float)(height * (0.7 + random.NextDouble() * 0.3));
+        var start = new Vector3(fx, (float)height + 20, 0);
+        var apex = new Vector3(fx + drift * 0.4f, (float)height - peak, 0);
+        var end = new Vector3(fx + drift, (float)height + 30, 0);
         var animation = compositor.CreateVector3KeyFrameAnimation();
-        animation.Duration = duration;
-        var start = new Vector3(x0, (float)height, 0);
-        var apex = new Vector3(x0 + drift / 2, (float)height - peak, 0);
-        var end = new Vector3(x0 + drift, (float)height + 30, 0);
         animation.InsertKeyFrame(0f, start);
         animation.InsertKeyFrame(0.45f, apex, EaseOut(compositor));
         animation.InsertKeyFrame(1f, end, EaseIn(compositor));
-        return ([start, apex, end], animation, duration);
+        return (start, animation);
     }
 
-    // Paper falling straight from above (mac classicFall): slight
-    // sway, 2.5–4.0s, done in 5s.
-    private static (Vector3[] Keyframes, Vector3KeyFrameAnimation Animation, TimeSpan Duration) FallPath(
+    // Petals falling straight from above (mac classicFall): no mid
+    // waypoint, accelerating fall (gravity) — the old mid keyframe is
+    // what read as a hitch halfway down.
+    private static (Vector3 Start, Vector3KeyFrameAnimation Flight) FallPath(
         Compositor compositor, Random random, double width, double height)
     {
         var x0 = (float)(random.NextDouble() * width);
-        var sway = (float)((random.NextDouble() - 0.5) * 48);
-        var duration = TimeSpan.FromSeconds(2.5 + random.NextDouble() * 1.5);
-        var animation = compositor.CreateVector3KeyFrameAnimation();
-        animation.Duration = duration;
+        var drift = (float)((random.NextDouble() - 0.5) * 60);
         var start = new Vector3(x0, -24, 0);
-        var mid = new Vector3(x0 + sway, (float)height / 2, 0);
-        var end = new Vector3(x0 + sway / 2, (float)height + 24, 0);
+        var end = new Vector3(x0 + drift, (float)height + 24, 0);
+        var animation = compositor.CreateVector3KeyFrameAnimation();
         animation.InsertKeyFrame(0f, start);
-        animation.InsertKeyFrame(0.5f, mid);
-        animation.InsertKeyFrame(1f, end);
-        return ([start, mid, end], animation, duration);
+        animation.InsertKeyFrame(1f, end, EaseIn(compositor));
+        return (start, animation);
     }
 
-    // The old upward burst (mac classicShootUp): narrower and faster
-    // than shootUp, straight from the bottom center.
-    private static (Vector3[] Keyframes, Vector3KeyFrameAnimation Animation, TimeSpan Duration) ClassicShootUpPath(
+    // Embers floating up (new dreamy rise): slow, decelerating, full
+    // width, fades at the top instead of falling back.
+    private static (Vector3 Start, Vector3KeyFrameAnimation Flight) EmberPath(
         Compositor compositor, Random random, double width, double height)
     {
-        var x0 = (float)(width / 2 + (random.NextDouble() - 0.5) * width * 0.3);
-        var peak = (float)(height * (0.5 + random.NextDouble() * 0.35));
-        var drift = (float)((random.NextDouble() - 0.5) * width * 0.1);
-        var duration = TimeSpan.FromSeconds(2.2 + random.NextDouble() * 0.8);
+        var x0 = (float)(random.NextDouble() * width);
+        var drift = (float)((random.NextDouble() - 0.5) * 120);
+        var start = new Vector3(x0, (float)height + 20, 0);
+        var end = new Vector3(x0 + drift, -30, 0);
         var animation = compositor.CreateVector3KeyFrameAnimation();
-        animation.Duration = duration;
-        var start = new Vector3(x0, (float)height, 0);
-        var apex = new Vector3(x0 + drift / 2, (float)height - peak, 0);
-        var end = new Vector3(x0 + drift, (float)height + 30, 0);
         animation.InsertKeyFrame(0f, start);
-        animation.InsertKeyFrame(0.45f, apex, EaseOut(compositor));
-        animation.InsertKeyFrame(1f, end, EaseIn(compositor));
-        return ([start, apex, end], animation, duration);
+        animation.InsertKeyFrame(1f, end, EaseOut(compositor));
+        return (start, animation);
     }
 
     // Standard cubic easings (decelerate up, accelerate down).
