@@ -31,12 +31,15 @@ public sealed class SystemSpeechService : IDisposable
     private bool _speaking;
     private bool _paused;
     private bool _disposed;
-    // Speak-gap probe (spike bước 0, on-page highlight): monotonic timestamps of
-    // the last SpeakAsync start and the last natural end. A gap is only real
-    // when the last utterance ended on its own before this start (a manual
-    // Stop leaves the end marker behind the start, so no gap is logged).
-    private long _lastSpeakStartedTicks;
-    private long _lastNaturalEndTicks;
+    // Speak-gap probe (spike bước 0, on-page highlight): monotonic timestamp
+    // of the last natural end, SHARED by all instances — the float-icon
+    // service and the panel service are separate objects, and a per-instance
+    // baseline goes stale when the user alternates them (company log 09/12:
+    // gapMs=30646 for a manual click, measured from the icon service's own
+    // end 30s earlier while the panel service had ended 4.7s before). A gap
+    // is only logged for an automatic chain continuation, never for a manual
+    // start — the 09/12 log mixed hand clicks into gapMs (up to 63s).
+    private static long s_lastNaturalEndTicks;
 
     /// <summary>True while a playback session is active — playing or
     /// paused. Cleared on Stop or when the stream ends on its own.</summary>
@@ -61,9 +64,9 @@ public sealed class SystemSpeechService : IDisposable
         {
             _speaking = false;
             _paused = false;
-            // Natural end: mark it for the gap probe (the next SpeakAsync
-            // logs the milliseconds between this end and its start).
-            _lastNaturalEndTicks = Stopwatch.GetTimestamp();
+            // Natural end: mark it for the gap probe (the next chain
+            // continuation logs the milliseconds between this end and its start).
+            s_lastNaturalEndTicks = Stopwatch.GetTimestamp();
             OnPageSpikeLog.AppendLine("[SpeakGap] ended");
             SpeechEnded?.Invoke(this, EventArgs.Empty);
         };
@@ -103,8 +106,12 @@ public sealed class SystemSpeechService : IDisposable
     /// "zh-Hans", or "auto" for the default voice). Returns false
     /// when there is nothing to speak, no voice is installed, or
     /// synthesis failed. A call while a session is active stops that
-    /// session first, so a new play always starts from the top.</summary>
-    public async Task<bool> SpeakAsync(string text, string languageCode)
+    /// session first, so a new play always starts from the top.
+    /// <paramref name="isChainContinuation"/> is true only for the
+    /// continuous-listen chain's automatic next paragraph (App's chain
+    /// speak callback) — only then is the silence since the last natural
+    /// end logged as gapMs; a manual start logs no gap.</summary>
+    public async Task<bool> SpeakAsync(string text, string languageCode, bool isChainContinuation = false)
     {
         if (_disposed || string.IsNullOrWhiteSpace(text))
             return false;
@@ -114,17 +121,17 @@ public sealed class SystemSpeechService : IDisposable
         Stop();
         try
         {
-            // Gap probe: when the previous utterance ended on its own, log
-            // the silence between that end and this start (the chain's
-            // paragraph-to-paragraph gap, and the reader's phrase gap).
+            // Gap probe: only an automatic chain continuation measures the
+            // silence after the last natural end. Consume the baseline
+            // once — one end measures one continuation, never a later one.
             var now = Stopwatch.GetTimestamp();
-            if (_lastNaturalEndTicks > _lastSpeakStartedTicks && _lastSpeakStartedTicks != 0)
+            if (isChainContinuation && s_lastNaturalEndTicks != 0)
             {
-                var gapMs = (now - _lastNaturalEndTicks) * 1000.0 / Stopwatch.Frequency;
-                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} (natural end -> next SpeakAsync)");
+                var gapMs = (now - s_lastNaturalEndTicks) * 1000.0 / Stopwatch.Frequency;
+                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} (chain continuation)");
+                s_lastNaturalEndTicks = 0;
             }
-            _lastSpeakStartedTicks = now;
-            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode}");
+            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} {(isChainContinuation ? "chain" : "manual")}");
             // Rate from Settings (the TTS Speech tab, Default Speech
             // Rate, and the voice panel's Speed slider — same key).
             // SpeechSynthesizer takes 0.5 - 6.0; the setting is

@@ -12,6 +12,17 @@ internal static class OnPageSpikeLog
     // Full path of the spike log (same folder as windows.log, so Manh finds it next to it).
     public static string LogPath => Path.Combine(AppPaths.LocalDataDirectory, "onpage-spike.log");
 
+    // Running version for the log header (Manh 2026-12-09: the company log
+    // must say which build ran, so he does not have to write the version
+    // by hand). Full version = assembly version + CI run number (build.yml
+    // stamps -p:Version=0.1.4.<run>); a local build has no run number.
+    public static string Version => AppInfo.CiBuildNumber > 0
+        ? $"{AppInfo.Version}.{AppInfo.CiBuildNumber}"
+        : AppInfo.Version;
+
+    // The header is written once per process run, ahead of the first line.
+    private static bool _headerWritten;
+
     // One timestamped line; never throws (diagnostics must never crash the app).
     public static void AppendLine(string line)
     {
@@ -19,8 +30,14 @@ internal static class OnPageSpikeLog
         {
             var dir = AppPaths.LocalDataDirectory;
             Directory.CreateDirectory(dir);
+            var header = "";
+            if (!_headerWritten)
+            {
+                _headerWritten = true;
+                header = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [Spike] TransPeek version={Version}{Environment.NewLine}";
+            }
             File.AppendAllText(LogPath,
-                $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}{Environment.NewLine}");
+                header + $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}{Environment.NewLine}");
         }
         catch
         {

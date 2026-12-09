@@ -245,7 +245,9 @@ public sealed partial class App : Application
                 // null-state for locals across an await, not for a
                 // field that another thread could clear mid-await.
                 var speech = _iconSpeech;
-                var ok = speech is not null && await speech.SpeakAsync(text, lang);
+                // Chain continuation: the gap probe logs the silence since
+                // the last natural end only for this automatic next chunk.
+                var ok = speech is not null && await speech.SpeakAsync(text, lang, isChainContinuation: true);
                 if (ok)
                     _floatSessionText = text;
                 return ok;
@@ -913,6 +915,9 @@ public sealed partial class App : Application
             _speakEscapeMonitor?.Stop();
             _speakingProcessId = null;
             _speakerIndicator?.HideIndicator();
+            // On-page spike: the session never started, so the overlay from
+            // any earlier session must not linger over the app.
+            _onPageSpike?.Hide();
             return;
         }
         _floatSessionText = text;

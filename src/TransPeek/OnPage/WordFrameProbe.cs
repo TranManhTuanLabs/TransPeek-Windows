@@ -85,10 +85,12 @@ public static class WordFrameProbe
             // unit — so one step from the current start is exactly one word,
             // unless the provider defers to a larger unit).
             range.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
-            var words = new List<WordFrame>();
-            var degraded = 0;
+            // Walk pass: collect the raw words first — the degraded verdict
+            // needs this run's own medians, so it is computed after the
+            // walk, not per word.
+            var raw = new List<(string Text, Rectangle Rect, int Moved)>();
             var truncated = false;
-            while (words.Count < maxWords)
+            while (raw.Count < maxWords)
             {
                 int moved;
                 try
@@ -97,38 +99,70 @@ public static class WordFrameProbe
                 }
                 catch (Exception ex)
                 {
-                    OnPageSpikeLog.AppendLine($"[Probe] MoveEndpointByUnit failed at word {words.Count}: {ex.GetType().Name}");
+                    OnPageSpikeLog.AppendLine($"[Probe] MoveEndpointByUnit failed at word {raw.Count}: {ex.GetType().Name}");
                     break;
                 }
                 if (moved <= 0)
                     break;
-                var text = range.GetText(-1) ?? "";
-                var rect = UnionRects(range.GetBoundingRectangles());
-                // Degraded when the provider fell back to a larger unit: the
-                // trimmed "word" still holds a space (multi-word line), the
-                // move count is not 1, or there is no frame at all.
-                var isDegraded = moved != 1 || text.Trim().Any(char.IsWhiteSpace) || rect.IsEmpty;
-                if (isDegraded)
-                    degraded++;
-                words.Add(new WordFrame(text, rect, moved, isDegraded));
-                OnPageSpikeLog.AppendLine($"[Probe] word#{words.Count} moved={moved} degraded={isDegraded} rect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) text=\"{text.Trim()}\"");
+                string text;
+                Rectangle rect;
+                try
+                {
+                    text = range.GetText(-1) ?? "";
+                    rect = UnionRects(range.GetBoundingRectangles());
+                }
+                catch (Exception ex)
+                {
+                    OnPageSpikeLog.AppendLine($"[Probe] read failed at word {raw.Count}: {ex.GetType().Name}");
+                    break;
+                }
+                raw.Add((text, rect, moved));
                 try
                 {
                     range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
                 }
                 catch (Exception ex)
                 {
-                    OnPageSpikeLog.AppendLine($"[Probe] advance failed at word {words.Count}: {ex.GetType().Name}");
+                    OnPageSpikeLog.AppendLine($"[Probe] advance failed at word {raw.Count}: {ex.GetType().Name}");
                     break;
                 }
             }
-            if (words.Count >= maxWords)
-            {
+            if (raw.Count >= maxWords)
                 truncated = true;
-                OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
-            }
             sw.Stop();
-            OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words={words.Count} degraded={degraded} truncated={truncated} paraRect=({paraRect.X},{paraRect.Y},{paraRect.Width}x{paraRect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0}");
+            // Verdict pass: a frame is implausible when it is far off this
+            // run's own typical line height or width per character —
+            // calibrated on the 09/12 company log (Chrome/Edge line-size
+            // frames like "." 598x100 or "ago" 1141x58; Word's widest legit
+            // frame is 200px and a 64-char hash is 469px, ~7px/char).
+            var medianHeight = Median(raw.Where(w => !w.Rect.IsEmpty).Select(w => (double)w.Rect.Height).ToList());
+            var medianCharWidth = Median(raw.Where(w => !w.Rect.IsEmpty && w.Text.Trim().Length > 0).Select(w => (double)w.Rect.Width / Math.Max(1, w.Text.Trim().Length)).ToList());
+            var words = new List<WordFrame>();
+            var degraded = 0;
+            foreach (var (text, rect, moved) in raw)
+            {
+                var trimmed = text.Trim();
+                var widthPerChar = rect.IsEmpty ? 0 : (double)rect.Width / Math.Max(1, trimmed.Length);
+                // Degraded when the provider fell back to a larger unit: the
+                // trimmed "word" still holds a space (multi-word line), the
+                // move count is not 1, there is no frame at all, or the frame
+                // is absurd for its text (line-tall / line-wide for 1-3 chars).
+                var isDegraded = moved != 1 || trimmed.Any(char.IsWhiteSpace) || rect.IsEmpty;
+                if (raw.Count >= 5)
+                {
+                    if (rect.Height > 2 * medianHeight)
+                        isDegraded = true;
+                    if (widthPerChar > Math.Max(3 * medianCharWidth, 25))
+                        isDegraded = true;
+                }
+                if (isDegraded)
+                    degraded++;
+                words.Add(new WordFrame(text, rect, moved, isDegraded));
+                OnPageSpikeLog.AppendLine($"[Probe] word#{words.Count} moved={moved} degraded={isDegraded} rect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) text=\"{trimmed}\"");
+            }
+            if (truncated)
+                OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
+            OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words={words.Count} degraded={degraded} truncated={truncated} paraRect=({paraRect.X},{paraRect.Y},{paraRect.Width}x{paraRect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH={medianHeight:F0} medianCharW={medianCharWidth:F1} v={OnPageSpikeLog.Version}");
             return new WordProbeResult(words, paraRect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds);
         }
         catch (Exception ex)
@@ -151,5 +185,15 @@ public static class WordFrameProbe
                 union = union.IsEmpty ? rect : Rectangle.Union(union, rect);
         }
         return union;
+    }
+
+    // Median of a set (middle value, or the mean of the two middles); 0 when empty.
+    private static double Median(List<double> values)
+    {
+        if (values.Count == 0)
+            return 0;
+        values.Sort();
+        var n = values.Count;
+        return n % 2 == 1 ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / 2.0;
     }
 }

@@ -1,8 +1,12 @@
 // Spike overlay window (bước 0): draws the probed word frames over the app being
 // read. Transparent + click-through + never takes focus, on top of the trigger
 // icon's TransparentWindow recipe: the recipe alone gives transparency, the
-// WS_EX_TRANSPARENT bit is what lets mouse clicks fall through to the app below.
-// The window covers one whole monitor (the one holding the paragraph); the
+// WS_EX_LAYERED + WS_EX_TRANSPARENT pair is what lets mouse clicks fall
+// through to the app below (Microsoft Learn, "Layered Windows": hit-testing
+// a layered window follows its shape and alpha, but with WS_EX_TRANSPARENT
+// the shape is ignored and mouse events pass to the windows underneath —
+// TRANSPARENT alone, build #310, left clicks stuck on the overlay). The
+// window covers one whole monitor (the one holding the paragraph); the
 // frames are drawn in DIPs, converted from the probe's physical pixels.
 
 using System.Drawing;
@@ -35,8 +39,9 @@ public sealed partial class OnPageHighlightOverlay : Window
     }
 
     // Transparent + click-through: the icon's 6-step recipe first, then the
-    // WS_EX_TRANSPARENT bit on top. The applied bits are read back and logged,
-    // so the spike can tell whether the style actually stuck.
+    // WS_EX_LAYERED + WS_EX_TRANSPARENT bits on top (the documented
+    // click-through pair — see the file header). The applied bits are read
+    // back and logged, so the spike can tell whether the style stuck.
     private void ApplyClickThroughTransparency()
     {
         if (_transparentApplied)
@@ -48,7 +53,7 @@ public sealed partial class OnPageHighlightOverlay : Window
         }
         var hwnd = WindowNative.GetWindowHandle(this);
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-        exStyle |= (long)NativeMethods.WS_EX_TRANSPARENT;
+        exStyle |= (long)(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED);
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
@@ -89,5 +94,8 @@ public sealed partial class OnPageHighlightOverlay : Window
     {
         FrameCanvas.Children.Clear();
         WindowHelpers.Hide(this);
+        // Logged so the next test round can prove the overlay really hid
+        // (the 09/12 company log had no hide line at all).
+        OnPageSpikeLog.AppendLine("[Spike] overlay hidden");
     }
 }

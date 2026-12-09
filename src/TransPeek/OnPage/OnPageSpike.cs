@@ -20,6 +20,11 @@ public sealed class OnPageSpike
     private readonly DispatcherQueue? _uiQueue;
     private OnPageHighlightOverlay? _overlay;
     private int _probeRunning;
+    // Session generation: bumped on every new session and every Hide, so a
+    // probe result that arrives after its session ended is dropped instead
+    // of re-showing a dead overlay (the 09/12 company log suggests the
+    // overlay lingered after sessions ended).
+    private int _epoch;
 
     public OnPageSpike()
         => _uiQueue = DispatcherQueue.GetForCurrentThread();
@@ -30,6 +35,9 @@ public sealed class OnPageSpike
     public void RunAsync(string spokenText, (int X, int Y) point, Rectangle paragraphRect)
     {
         OnPageSpikeLog.AppendLine($"[Spike] run len={spokenText.Length} point=({point.X},{point.Y})");
+        // A new session invalidates any probe still running for the old
+        // one — its frames must never appear after the session ended.
+        var epoch = Interlocked.Increment(ref _epoch);
         if (Interlocked.Exchange(ref _probeRunning, 1) == 1)
         {
             OnPageSpikeLog.AppendLine("[Spike] probe busy, skipped");
@@ -42,7 +50,17 @@ public sealed class OnPageSpike
                 var result = WordFrameProbe.Probe(point, paragraphRect, MaxWords);
                 if (result is null)
                     return;
-                _uiQueue?.TryEnqueue(() => ShowResult(result));
+                _uiQueue?.TryEnqueue(() =>
+                {
+                    // A Hide (or a newer session) since this probe started:
+                    // drop its frames instead of showing them over a dead session.
+                    if (epoch != Volatile.Read(ref _epoch))
+                    {
+                        OnPageSpikeLog.AppendLine("[Spike] probe result stale, dropped");
+                        return;
+                    }
+                    ShowResult(result);
+                });
             }
             catch (Exception ex)
             {
@@ -58,6 +76,8 @@ public sealed class OnPageSpike
     // Hide the overlay (session ended — natural end, stop, or a new session).
     public void Hide()
     {
+        // Invalidate any probe still running, then hide the overlay.
+        Interlocked.Increment(ref _epoch);
         _uiQueue?.TryEnqueue(() => _overlay?.HideOverlay());
     }
 
