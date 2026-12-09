@@ -203,6 +203,7 @@ public sealed partial class PanelFastReadView : UserControl
             return;
         if (_boundViewModel?.IsFinished == true)
         {
+            CelebrationLog.Line("finished lite");
             if (_store?.PanelReadingIsReminder == true)
             {
                 // Reminder read: confetti for ~5 s, then the

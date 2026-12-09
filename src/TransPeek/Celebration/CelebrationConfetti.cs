@@ -17,6 +17,7 @@
 // never takes input (the host is IsHitTestVisible=false) and never
 // steals focus (it lives inside the existing window, no new window).
 
+using System.Diagnostics;
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
@@ -79,36 +80,56 @@ public static class CelebrationConfetti
     {
         var width = host.ActualWidth;
         var height = host.ActualHeight;
+        // Diagnostic (#312 shows no confetti at all — see
+        // CelebrationLog): record the call before anything can fail.
+        CelebrationLog.Line($"show style={style} host={width:F0}x{height:F0}");
         if (width < 10 || height < 10)
+        {
+            CelebrationLog.Line("show skipped: host too small");
             return; // Nothing to draw on yet (host not laid out).
+        }
         _lastStyle = style;
 
-        var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
-        var container = compositor.CreateContainerVisual();
-        container.Size = new Vector2((float)width, (float)height);
-
-        // One scoped batch: its Completed fires when the longest
-        // particle animation ends, so cleanup needs no timer.
-        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        var random = Random.Shared;
-        var palette = style == CelebrationStyle.Fountain ? NewPalette : ClassicPalette;
-        for (var i = 0; i < ParticleCount; i++)
-            container.Children.InsertAtTop(CreateParticle(compositor, random, style, palette, width, height));
-        ElementCompositionPreview.SetElementChildVisual(host, container);
-        batch.End();
-
-        // Detach when the burst ends — or earlier if the host goes
-        // away (window closed mid-burst).
-        RoutedEventHandler? unloaded = null;
-        void Detach()
+        try
         {
-            ElementCompositionPreview.SetElementChildVisual(host, null);
-            if (unloaded is not null)
-                host.Unloaded -= unloaded;
+            var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
+            var container = compositor.CreateContainerVisual();
+            container.Size = new Vector2((float)width, (float)height);
+
+            // One scoped batch: its Completed fires when the longest
+            // particle animation ends, so cleanup needs no timer.
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            var random = Random.Shared;
+            var palette = style == CelebrationStyle.Fountain ? NewPalette : ClassicPalette;
+            for (var i = 0; i < ParticleCount; i++)
+                container.Children.InsertAtTop(CreateParticle(compositor, random, style, palette, width, height));
+            ElementCompositionPreview.SetElementChildVisual(host, container);
+            CelebrationLog.Line("show attached");
+            batch.End();
+
+            // Detach when the burst ends — or earlier if the host goes
+            // away (window closed mid-burst). The elapsed time tells
+            // whether the batch ended at once (nothing could show) or
+            // lived the full burst.
+            var shownAt = Stopwatch.StartNew();
+            RoutedEventHandler? unloaded = null;
+            void Detach(string reason)
+            {
+                ElementCompositionPreview.SetElementChildVisual(host, null);
+                CelebrationLog.Line($"detached after {shownAt.ElapsedMilliseconds}ms via {reason}");
+                if (unloaded is not null)
+                    host.Unloaded -= unloaded;
+            }
+            unloaded = (_, _) => Detach("unloaded");
+            host.Unloaded += unloaded;
+            batch.Completed += (_, _) => Detach("batch");
         }
-        unloaded = (_, _) => Detach();
-        host.Unloaded += unloaded;
-        batch.Completed += (_, _) => Detach();
+        catch (Exception ex)
+        {
+            // Celebration must never break a finished read: log the
+            // failure and let the caller carry on (auto-exit / countdown).
+            CelebrationLog.Line($"show exception: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     /// <summary>Pick a style at random, never the one just shown.</summary>

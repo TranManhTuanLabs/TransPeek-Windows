@@ -346,6 +346,7 @@ public sealed partial class FastReadWindow : Window
             // Celebration (feature/celebration-confetti): confetti
             // over the window when a read finishes, then auto-exit
             // in 6 s unless the user interacts (step 2).
+            CelebrationLog.Line("finished full");
             CelebrationConfetti.Show(ConfettiHost);
             StartAutoExit();
         }

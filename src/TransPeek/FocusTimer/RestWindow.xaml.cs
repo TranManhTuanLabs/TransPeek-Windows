@@ -59,6 +59,7 @@ public sealed partial class RestWindow : Window
             {
                 // Reminder read finished: confetti for ~5 s, then the
                 // countdown (step 3, mac).
+                CelebrationLog.Line("finished rest");
                 CelebrationConfetti.Show(ConfettiHost);
                 _celebrationTimer.Stop();
                 _celebrationTimer.Start();
