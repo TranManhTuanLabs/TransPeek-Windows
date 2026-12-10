@@ -110,8 +110,12 @@ public sealed class SystemSpeechService : IDisposable
     /// <paramref name="isChainContinuation"/> is true only for the
     /// continuous-listen chain's automatic next paragraph (App's chain
     /// speak callback) — only then is the silence since the last natural
-    /// end logged as gapMs; a manual start logs no gap.</summary>
-    public async Task<bool> SpeakAsync(string text, string languageCode, bool isChainContinuation = false)
+    /// end logged as gapMs; a manual start logs no gap.
+    /// <paramref name="isSegmentContinuation"/> is the same for a
+    /// later language segment of the same paragraph (bước 2) — the
+    /// silence between two segments of one paragraph, logged as a
+    /// segment continuation instead of a chain one.</summary>
+    public async Task<bool> SpeakAsync(string text, string languageCode, bool isChainContinuation = false, bool isSegmentContinuation = false)
     {
         if (_disposed || string.IsNullOrWhiteSpace(text))
             return false;
@@ -125,13 +129,13 @@ public sealed class SystemSpeechService : IDisposable
             // silence after the last natural end. Consume the baseline
             // once — one end measures one continuation, never a later one.
             var now = Stopwatch.GetTimestamp();
-            if (isChainContinuation && s_lastNaturalEndTicks != 0)
+            if ((isChainContinuation || isSegmentContinuation) && s_lastNaturalEndTicks != 0)
             {
                 var gapMs = (now - s_lastNaturalEndTicks) * 1000.0 / Stopwatch.Frequency;
-                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} (chain continuation)");
+                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} ({(isChainContinuation ? "chain" : "segment")} continuation)");
                 s_lastNaturalEndTicks = 0;
             }
-            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} {(isChainContinuation ? "chain" : "manual")}");
+            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} {(isChainContinuation ? "chain" : isSegmentContinuation ? "segment" : "manual")}");
             // Rate from Settings (the TTS Speech tab, Default Speech
             // Rate, and the voice panel's Speed slider — same key).
             // SpeechSynthesizer takes 0.5 - 6.0; the setting is

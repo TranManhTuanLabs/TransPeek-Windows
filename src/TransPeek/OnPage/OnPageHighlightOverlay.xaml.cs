@@ -35,6 +35,19 @@ namespace TransPeek.OnPage;
 public sealed partial class OnPageHighlightOverlay : Window
 {
     private bool _transparentApplied;
+    // Static geometry from the last probe (physical pixels, set by
+    // ShowFrames): the paragraph rect, the vertical-line rect, the
+    // window bounds, and the DPI scale for the px → DIPs conversion.
+    private Rectangle _paragraphRect;
+    private Rectangle _lineRect;
+    private Rectangle _windowBounds;
+    private double _scale = 1.0;
+    // Dynamic highlight state (bước 2): the current sentence's
+    // merged strips and the current word's rect, both in DIPs
+    // relative to the window origin. Empty = no sentence/word fill
+    // (the block fill + line still show).
+    private List<(double Left, double Top, double Right, double Bottom)> _sentenceStrips = [];
+    private (double Left, double Top, double Right, double Bottom)? _wordRectDips;
 
     public OnPageHighlightOverlay()
     {
@@ -98,6 +111,13 @@ public sealed partial class OnPageHighlightOverlay : Window
     // block fill over the whole paragraph rect, and the vertical line
     // in the gutter left of it. Both arrive in physical pixels and
     // are converted to DIPs like the word frames.
+    //
+    // Bước 2: the all-words strips + anchor are no longer drawn —
+    // the highlight follows the voice now (UpdateHighlight, driven by
+    // the session's WPM timer), so the strips live only as the merged
+    // strip count for the log + the initial blur region. The drawing
+    // itself is DrawAll, from the stored geometry + the current
+    // sentence/word state.
     public int ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle paragraphRect, Rectangle lineRect, Rectangle windowBounds)
     {
         // Apply transparency here, not only on Loaded: SetBlurRegion below
@@ -108,27 +128,17 @@ public sealed partial class OnPageHighlightOverlay : Window
         ApplyClickThroughTransparency();
         var scale = WindowHelpers.DpiScale(this);
         WindowHelpers.MoveAndResize(this, windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height);
-        FrameCanvas.Children.Clear();
         // Word rects in DIPs, relative to the window origin.
         var dips = new List<(double Left, double Top, double Right, double Bottom)>();
-        var anchor = (Left: 0.0, Top: 0.0, Right: 0.0, Bottom: 0.0);
-        var hasAnchor = false;
-        for (var i = 0; i < frames.Count; i++)
+        foreach (var frame in frames)
         {
-            var frame = frames[i];
             if (frame.Rect.IsEmpty)
                 continue;
-            var rect = (
-                Left: (frame.Rect.X - windowBounds.X) / scale,
-                Top: (frame.Rect.Y - windowBounds.Y) / scale,
-                Right: (frame.Rect.Right - windowBounds.X) / scale,
-                Bottom: (frame.Rect.Bottom - windowBounds.Y) / scale);
-            dips.Add(rect);
-            if (i == 0)
-            {
-                anchor = rect;
-                hasAnchor = true;
-            }
+            dips.Add((
+                (frame.Rect.X - windowBounds.X) / scale,
+                (frame.Rect.Y - windowBounds.Y) / scale,
+                (frame.Rect.Right - windowBounds.X) / scale,
+                (frame.Rect.Bottom - windowBounds.Y) / scale));
         }
         var strips = MergeLineStrips(dips);
         // Region-limited blur (build #319): confine the glass to the
@@ -141,24 +151,64 @@ public sealed partial class OnPageHighlightOverlay : Window
         // whole paragraph again.
         var blurRegionOk = TransparentWindow.SetBlurRegion(this, strips, scale);
         OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={strips.Count} ok={blurRegionOk}");
-        // Step 1 block fill first (bottom layer): the whole paragraph
-        // rect in pastel green, so the paragraph being read reads as
-        // one block behind the word strips.
-        if (!paragraphRect.IsEmpty)
-            AddFill(ToDips(paragraphRect, windowBounds, scale), 0x4D, 0xBF, 0xF2, 0xB3);
-        foreach (var strip in strips)
-            AddFill(strip, 0x4D, 0x56, 0x66, 0xF0);
-        // Anchor word on top of its strip, stronger (it composites over
-        // the strip fill, so it ends up darker than the old single-chip
-        // 0x73 — still the visibly strongest word, which is the point).
-        if (hasAnchor)
-            AddFill(anchor, 0x73, 0x56, 0x66, 0xF0);
-        // Step 1 vertical line last (top layer): the thin solid bar in
-        // the gutter left of the paragraph, full paragraph height.
-        if (!lineRect.IsEmpty)
-            AddFill(ToDips(lineRect, windowBounds, scale), 0xFF, 0x8C, 0xBF, 0xFF);
+        // Remember the geometry for DrawAll / UpdateHighlight.
+        _paragraphRect = paragraphRect;
+        _lineRect = lineRect;
+        _windowBounds = windowBounds;
+        _scale = scale;
+        _sentenceStrips = [];
+        _wordRectDips = null;
+        DrawAll();
         WindowHelpers.ShowWithoutActivation(this);
         return strips.Count;
+    }
+
+    // Move the highlight to the current sentence + word (bước 2,
+    // driven by the session's WPM timer): the sentence's word frames
+    // (physical pixels) become its merged strips, the current word
+    // becomes the stronger single-word fill. An empty word rect means
+    // no word fill (its frame was degraded — the sentence fill still
+    // shows). Re-applies the blur region to the sentence strips, so
+    // the glass follows the sentence being read, and redraws.
+    public void UpdateHighlight(IReadOnlyList<Rectangle> sentenceWordRects, Rectangle wordRect)
+    {
+        var dips = new List<(double Left, double Top, double Right, double Bottom)>();
+        foreach (var rect in sentenceWordRects)
+        {
+            if (rect.IsEmpty)
+                continue;
+            dips.Add(ToDips(rect, _windowBounds, _scale));
+        }
+        _sentenceStrips = MergeLineStrips(dips);
+        _wordRectDips = wordRect.IsEmpty ? null : ToDips(wordRect, _windowBounds, _scale);
+        var blurRegionOk = TransparentWindow.SetBlurRegion(this, _sentenceStrips, _scale);
+        OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={_sentenceStrips.Count} ok={blurRegionOk}");
+        DrawAll();
+    }
+
+    // Draw every layer from the stored geometry + the current
+    // sentence/word state, in spec order (block -> sentence -> word
+    // -> vertical line; paragraph + underline join in step 3).
+    private void DrawAll()
+    {
+        FrameCanvas.Children.Clear();
+        // Step 1 block fill first (bottom layer): the whole paragraph
+        // rect in pastel green, so the paragraph being read reads as
+        // one block behind the sentence fill.
+        if (!_paragraphRect.IsEmpty)
+            AddFill(ToDips(_paragraphRect, _windowBounds, _scale), 0x4D, 0xBF, 0xF2, 0xB3);
+        // Bước 2 sentence fill: the current sentence's merged strips
+        // in pale violet (#ABB3FE, alpha 0.30 — spec §2).
+        foreach (var strip in _sentenceStrips)
+            AddFill(strip, 0x4D, 0xAB, 0xB3, 0xFE);
+        // The current word on top of its sentence, stronger (the
+        // reader word fill #5666F0 at the old anchor alpha 0x73).
+        if (_wordRectDips.HasValue)
+            AddFill(_wordRectDips.Value, 0x73, 0x56, 0x66, 0xF0);
+        // Step 1 vertical line last (top layer): the thin solid bar in
+        // the gutter left of the paragraph, full paragraph height.
+        if (!_lineRect.IsEmpty)
+            AddFill(ToDips(_lineRect, _windowBounds, _scale), 0xFF, 0x8C, 0xBF, 0xFF);
     }
 
     // One filled rectangle (a strip, the anchor word, the block fill,

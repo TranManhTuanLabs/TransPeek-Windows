@@ -25,6 +25,17 @@ public sealed class OnPageSpike
     // of re-showing a dead overlay (the 09/12 company log suggests the
     // overlay lingered after sessions ended).
     private int _epoch;
+    // The WPM highlight session (bước 2): follows the voice across the
+    // paragraph with the sentence fill. Created with the overlay, on
+    // the first probe result.
+    private OnPageHighlightSession? _session;
+    // A segment boundary (or a pause) can arrive before the first
+    // probe result — the first segment speaks before the probe
+    // returns. Remember it and apply it when the session starts.
+    private int _pendingBoundaryStart;
+    private int _pendingBoundaryEnd = int.MaxValue;
+    private bool _hasPendingBoundary;
+    private bool _highlightPaused;
 
     public OnPageSpike()
         => _uiQueue = DispatcherQueue.GetForCurrentThread();
@@ -59,7 +70,7 @@ public sealed class OnPageSpike
                         OnPageSpikeLog.AppendLine("[Spike] probe result stale, dropped");
                         return;
                     }
-                    ShowResult(result);
+                    ShowResult(result, spokenText);
                 });
             }
             catch (Exception ex)
@@ -78,10 +89,46 @@ public sealed class OnPageSpike
     {
         // Invalidate any probe still running, then hide the overlay.
         Interlocked.Increment(ref _epoch);
+        // The highlight timer stops with the session — a stray tick
+        // must never draw over the next session.
+        _session?.Stop();
+        _hasPendingBoundary = false;
         _uiQueue?.TryEnqueue(() => _overlay?.HideOverlay());
     }
 
-    private void ShowResult(WordProbeResult result)
+    // A segment started speaking (App forwards the controller's
+    // SegmentStarted): the highlight timer re-syncs to its boundary.
+    // Before the first probe result there is no session yet — remember
+    // the boundary and apply it when the session starts.
+    public void SetSegmentBoundary(int startWord, int endWordExclusive)
+    {
+        if (_session is not null)
+        {
+            _session.SetSegmentBoundary(startWord, endWordExclusive);
+            return;
+        }
+        _pendingBoundaryStart = startWord;
+        _pendingBoundaryEnd = endWordExclusive;
+        _hasPendingBoundary = true;
+    }
+
+    // The voice paused (indicator toggle): freeze the highlight
+    // pointer where the voice stopped. Before the first probe result
+    // there is no session yet — remember it, same as the boundary.
+    public void PauseHighlight()
+    {
+        _highlightPaused = true;
+        _session?.Pause();
+    }
+
+    // The voice resumed: the timer picks up from the frozen pointer.
+    public void ResumeHighlight()
+    {
+        _highlightPaused = false;
+        _session?.Resume();
+    }
+
+    private void ShowResult(WordProbeResult result, string spokenText)
     {
         try
         {
@@ -100,6 +147,19 @@ public sealed class OnPageSpike
             var windowRect = WindowRectFor(result, lineRect, monitor);
             var strips = _overlay.ShowFrames(result.Words, result.ParagraphRect, lineRect, windowRect);
             OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} strips={strips} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
+            // Bước 2: start the WPM highlight session for this
+            // paragraph (the sentence fill follows the voice from
+            // here on). A boundary/pause that arrived before the
+            // probe result applies now.
+            _session ??= new OnPageHighlightSession(_overlay);
+            if (_hasPendingBoundary)
+            {
+                _hasPendingBoundary = false;
+                _session.SetSegmentBoundary(_pendingBoundaryStart, _pendingBoundaryEnd);
+            }
+            _session.Start(spokenText, result);
+            if (_highlightPaused)
+                _session.Pause();
         }
         catch (Exception ex)
         {

@@ -43,6 +43,14 @@ public sealed class ContinuousListenController
     // Speak one chunk in the chain language (App: _iconSpeech.SpeakAsync
     // + update _floatSessionText). Returns true when playback started.
     private readonly Func<string, string, Task<bool>> _speak;
+    // Speak one LANGUAGE SEGMENT (bước 2): App's _iconSpeech.
+    // SpeakAsync with the segment's own language, so a mixed-language
+    // paragraph switches voices mid-paragraph. The gap kind tells the
+    // gap probe what this speak follows (a session start, a chain
+    // continuation, or a segment continuation) — a segment speak
+    // never touches _floatSessionText (the toggle tracks the whole
+    // paragraph, not the segment) and never re-probes the overlay.
+    private readonly Func<string, string, SegmentGapKind, Task<bool>> _speakSegment;
     // The chain ended on its own (end of page, probe found nothing, or
     // a chunk failed to start) — App runs the normal session cleanup
     // (hide indicator, hide same-text icon, show a waiting reminder).
@@ -51,10 +59,29 @@ public sealed class ContinuousListenController
     // DPI): the probe offsets are points, converted to pixels with it.
     private readonly Func<double> _getDpiScale;
     private readonly ContinuousListenChain _chain = new();
+    // Segments of the paragraph being spoken (bước 2): the queue the
+    // chain drains one SpeechEnded at a time. Empty when idle, or
+    // when the paragraph was a single segment that already played.
+    private IReadOnlyList<LanguageSegment> _segments = [];
+    private int _segmentIndex = -1;
+
+    /// <summary>Raised when a segment starts speaking (its word range
+    /// in the current paragraph): App forwards it to the on-page
+    /// highlight session, which re-syncs the timer to the segment
+    /// boundary.</summary>
+    public event Action<int, int>? SegmentStarted;
+
+    /// <summary>The segment being spoken right now, or null when no
+    /// segment is playing.</summary>
+    public LanguageSegment? CurrentSegment { get; private set; }
 
     /// <param name="speak">Speak a chunk (text, languageCode); true
     /// when playback started. Runs on the UI thread (see AdvanceAsync)
     /// so App may touch its speech service directly.</param>
+    /// <param name="speakSegment">Speak one language segment (text,
+    /// languageCode, gap kind); true when playback started. The
+    /// controller segments every paragraph and speaks it through
+    /// this (bước 2) — one utterance per language run.</param>
     /// <param name="chainEnded">The chain ended on its own — App does
     /// the normal session cleanup. Never invoked for a Cancel (App
     /// already cleans up on those paths).</param>
@@ -62,10 +89,12 @@ public sealed class ContinuousListenController
     /// DPI / 100%), read fresh per probe.</param>
     public ContinuousListenController(
         Func<string, string, Task<bool>> speak,
+        Func<string, string, SegmentGapKind, Task<bool>> speakSegment,
         Action chainEnded,
         Func<double> getDpiScale)
     {
         _speak = speak;
+        _speakSegment = speakSegment;
         _chainEnded = chainEnded;
         _getDpiScale = getDpiScale;
     }
@@ -92,6 +121,58 @@ public sealed class ContinuousListenController
     {
         _chain.Start(paragraph, language);
         IndicatorPos = indicatorPos;
+    }
+
+    /// <summary>Speak a paragraph (or the first chunk) as language
+    /// segments: split it, speak the first segment, and queue the
+    /// rest for AdvanceSegmentAsync on each SpeechEnded. A paragraph
+    /// in one language is a single segment — identical behaviour to
+    /// the pre-step-2 chain. Returns false when there is nothing to
+    /// speak or the first segment failed to start (the caller ends
+    /// the chain/session the same way a failed SpeakAsync ends it).
+    /// <paramref name="firstGapKind"/> is None for the first chunk
+    /// of a session and Chain for a chain paragraph.</summary>
+    public async Task<bool> SpeakSegmentsAsync(string text, string defaultLanguage, SegmentGapKind firstGapKind)
+    {
+        var segmentation = LanguageSegmenter.Segment(text, defaultLanguage);
+        _segments = segmentation.Segments;
+        _segmentIndex = -1;
+        CurrentSegment = null;
+        if (_segments.Count == 0)
+            return false;
+        return await SpeakSegmentAtAsync(0, firstGapKind);
+    }
+
+    /// <summary>Advance on SpeechEnded while the current paragraph
+    /// still has segments: speak the next one. Returns false when no
+    /// segment remains — the caller (App) then advances the chain to
+    /// the next paragraph instead. Safe to call when idle (no
+    /// segments): it just returns false.</summary>
+    public Task<bool> AdvanceSegmentAsync()
+    {
+        if (_segmentIndex < 0 || _segmentIndex + 1 >= _segments.Count)
+            return Task.FromResult(false);
+        return SpeakSegmentAtAsync(_segmentIndex + 1, SegmentGapKind.Segment);
+    }
+
+    // Speak one queued segment and raise SegmentStarted for it (so
+    // the highlight timer re-syncs to its boundary). A failed speak
+    // clears the queue — the caller ends the chain/session.
+    private async Task<bool> SpeakSegmentAtAsync(int index, SegmentGapKind gapKind)
+    {
+        _segmentIndex = index;
+        var segment = _segments[index];
+        CurrentSegment = segment;
+        var ok = await _speakSegment(segment.Text, segment.Language, gapKind);
+        if (!ok)
+        {
+            _segments = [];
+            _segmentIndex = -1;
+            CurrentSegment = null;
+            return false;
+        }
+        SegmentStarted?.Invoke(segment.StartWordIndex, segment.StartWordIndex + segment.WordCount);
+        return true;
     }
 
     /// <summary>Advance on SpeechEnded: probe below the paragraph just
@@ -139,6 +220,12 @@ public sealed class ContinuousListenController
     public void Cancel()
     {
         _chain.Cancel();
+        // A cancelled session never resumes its queued segments — a
+        // stale SpeechEnded must not speak the old page under a new
+        // session (the same reason the chain itself is cancelled).
+        _segments = [];
+        _segmentIndex = -1;
+        CurrentSegment = null;
     }
 
     /// <summary>End the chain on its own (end of page / speak failed)

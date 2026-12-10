@@ -241,13 +241,12 @@ public sealed partial class App : Application
         _listenChain = new ContinuousListenController(
             speak: async (text, lang) =>
             {
-                // Capture to a local first: the compiler only tracks
-                // null-state for locals across an await, not for a
-                // field that another thread could clear mid-await.
-                var speech = _iconSpeech;
-                // Chain continuation: the gap probe logs the silence since
-                // the last natural end only for this automatic next chunk.
-                var ok = speech is not null && await speech.SpeakAsync(text, lang, isChainContinuation: true);
+                // Bước 2: a chain paragraph speaks as language
+                // segments (one utterance per language run) — the
+                // chain continuation gap is logged for its first
+                // segment, the rest log as segment continuations.
+                var chain = _listenChain;
+                var ok = chain is not null && await chain.SpeakSegmentsAsync(text, lang, SegmentGapKind.Chain);
                 if (ok)
                 {
                     _floatSessionText = text;
@@ -256,15 +255,29 @@ public sealed partial class App : Application
                     // The probe point is the paragraph rect's centre; when
                     // it misses the text the probe falls back to drawing
                     // the paragraph rect itself.
-                    var chain = _listenChain;
                     var para = chain?.CurrentParagraph;
                     if (para is not null && !para.Rect.IsEmpty)
                         _onPageSpike?.RunAsync(text, (para.Rect.X + para.Rect.Width / 2, para.Rect.Y + para.Rect.Height / 2), para.Rect);
                 }
                 return ok;
             },
+            speakSegment: async (text, lang, gapKind) =>
+            {
+                // Capture to a local first: the compiler only tracks
+                // null-state for locals across an await, not for a
+                // field that another thread could clear mid-await.
+                var speech = _iconSpeech;
+                return speech is not null && await speech.SpeakAsync(
+                    text, lang,
+                    isChainContinuation: gapKind == SegmentGapKind.Chain,
+                    isSegmentContinuation: gapKind == SegmentGapKind.Segment);
+            },
             chainEnded: EndClickToListenSession,
             getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0);
+        // Bước 2: a segment starting re-syncs the highlight timer to
+        // its boundary (the timer never passes the segment speaking).
+        _listenChain.SegmentStarted += (startWord, endWordExclusive) =>
+            _onPageSpike?.SetSegmentBoundary(startWord, endWordExclusive);
         // On-page highlight spike (bước 0): the probe runs after a session
         // starts (StartClickToListenAsync) and the overlay hides when it ends.
         _onPageSpike = new OnPageSpike();
@@ -859,6 +872,11 @@ public sealed partial class App : Application
             _uiQueue.TryEnqueue(() => OnIconSpeechEnded());
             return;
         }
+        // Bước 2: the paragraph being read may still have language
+        // segments queued — speak the next one before moving to the
+        // next paragraph (a segment end is not a paragraph end).
+        if (_listenChain is not null && await _listenChain.AdvanceSegmentAsync())
+            return;
         if (_listenChain is not null && _listenChain.IsActive)
         {
             await _listenChain.AdvanceAsync();
@@ -936,7 +954,12 @@ public sealed partial class App : Application
         var lang = Settings.SourceLanguage == LanguageCode.Auto
             ? SystemSpeechService.DetectLanguage(text)
             : Settings.SourceLanguage;
-        var started = await _iconSpeech.SpeakAsync(text, lang);
+        // Bước 2: the first chunk speaks as language segments too
+        // (one utterance per language run) — a mixed-language
+        // selection switches voices from the first word on.
+        var started = _listenChain is not null
+            ? await _listenChain.SpeakSegmentsAsync(text, lang, SegmentGapKind.None)
+            : await _iconSpeech.SpeakAsync(text, lang);
         if (!started)
         {
             _floatSessionText = null;
@@ -1000,9 +1023,19 @@ public sealed partial class App : Application
         if (_iconSpeech is null || !_iconSpeech.IsSpeaking)
             return;
         if (_iconSpeech.IsPaused)
+        {
             _iconSpeech.Resume();
+            // Bước 2: the highlight timer resumes from the frozen
+            // pointer, in step with the voice.
+            _onPageSpike?.ResumeHighlight();
+        }
         else
+        {
             _iconSpeech.Pause();
+            // Bước 2: the highlight timer freezes where the voice
+            // stopped (pause keeps the highlight).
+            _onPageSpike?.PauseHighlight();
+        }
         _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
     }
 
