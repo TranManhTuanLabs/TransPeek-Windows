@@ -17,9 +17,10 @@
 // axis (Y rotation, 2–3 turns) instead of tumbling in-plane; the star
 // cross is gone — replaced by a gold diamond (square at 45°); petals
 // and embers rock gently instead of spinning like propellers; the
-// flight easing now applies to every sampled segment (before, only
-// the path's own keyframes carried an ease, so 75% of the flight ran
-// linear then jumped speed at the end — that is what read as a
+// flight position is a pure function of time (the easing is applied
+// to time once, then positions are sampled — before, the easing was
+// attached to every sampled keyframe, so each quarter re-ran the
+// whole ease curve and the velocity pulsed — that is what read as a
 // hop/crawl). Each particle is ONE SpriteVisual, a direct child of
 // the top container — the flat structure of #308, which rendered. Verdict from the #322 diagnostic (Manh test: only
 // the rectangles showed): ShapeVisual itself never draws in this host
@@ -45,6 +46,11 @@ using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
+
+// One flight key: time, position, and the cubic-bezier easing into
+// that keyframe as control points (evaluated in PositionAtEased —
+// a CompositionEasingFunction cannot be evaluated in code).
+using FlightKey = (float Time, Vector3 Position, (Vector2 C1, Vector2 C2)? Ease);
 
 namespace TransPeek.Celebration;
 
@@ -273,9 +279,9 @@ public static class CelebrationConfetti
 
         var (start, keys) = style switch
         {
-            CelebrationStyle.Fountain => FountainPath(compositor, random, width, height),
-            CelebrationStyle.FallingPetals => FallPath(compositor, random, width, height),
-            _ => EmberPath(compositor, random, width, height),
+            CelebrationStyle.Fountain => FountainPath(random, width, height),
+            CelebrationStyle.FallingPetals => FallPath(random, width, height),
+            _ => EmberPath(random, width, height),
         };
         // One start angle for the whole particle: diamonds start at
         // 45° so they read as diamonds, not squares; everything else
@@ -512,21 +518,28 @@ public static class CelebrationConfetti
     // Flight + sway in one Offset animation: the sway is the lateral
     // offset at each sampled keyframe — sway * sin(waves * pi * t),
     // zero at both ends (one arc for fountain/embers, an S flutter
-    // for petals). Sample times are the path's own keyframe times
-    // plus quarter points, so the apex timing survives and the sine
-    // reads smooth. The easing of a path segment is kept on every
-    // sample inside that segment (see EaseForSegment): before, only
-    // the path's own keyframes carried an ease, so the fall/rise ran
-    // linear for 75% then jumped speed at the end — the hop/crawl
-    // Manh saw in #325. The offset shifts the whole flight so a
-    // piece starts at its place inside the particle; the sway is the
-    // same for every piece of one particle.
+    // for petals). The position is a pure function of time
+    // (PositionAtEased): the path's easing is applied to TIME once,
+    // then positions are sampled densely (16 steps + the path's own
+    // keyframe times, so the apex timing survives) and the keyframes
+    // carry NO easing — the compositor interpolates linearly between
+    // the eased samples. Before, the easing was attached to every
+    // sampled keyframe, so each quarter of the flight re-ran the whole
+    // ease curve — velocity pulsed slow-fast four times per flight,
+    // which read as crawling/hopping step by step (#332). This is how
+    // mac (parabola + sway·sin, TimelineView 60fps) and Android
+    // (y = y0 − vy·t + ½·g·t², LinearEasing) compute it: position as
+    // a function of time, never a keyframe easing. The offset shifts
+    // the whole flight so a piece starts at its place inside the
+    // particle; the sway is the same for every piece of one particle.
     private static Vector3KeyFrameAnimation FlightWithSway(
         Compositor compositor,
-        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float sway, Vector3 offset, int swayWaves)
+        FlightKey[] keys, float sway, Vector3 offset, int swayWaves)
     {
         var animation = compositor.CreateVector3KeyFrameAnimation();
-        var times = new List<float> { 0f, 0.25f, 0.5f, 0.75f, 1f };
+        var times = new List<float>();
+        for (var i = 0; i <= 16; i++)
+            times.Add(i / 16f);
         foreach (var (time, _, _) in keys)
         {
             if (!times.Contains(time))
@@ -535,55 +548,93 @@ public static class CelebrationConfetti
         times.Sort();
         foreach (var t in times)
         {
-            var position = PositionAt(keys, t) + offset;
+            var position = PositionAtEased(keys, t) + offset;
             position.X += sway * MathF.Sin(swayWaves * MathF.PI * t);
-            var ease = EaseForSegment(keys, t);
-            if (ease is null)
-                animation.InsertKeyFrame(t, position);
-            else
-                animation.InsertKeyFrame(t, position, ease);
+            animation.InsertKeyFrame(t, position);
         }
         return animation;
     }
 
-    // The easing of the path segment ending at time t: a keyframe's
-    // easing shapes the interpolation INTO that keyframe, so every
-    // sample inside a segment carries the segment's ease — the fall
-    // accelerates the whole way down, the rise decelerates the whole
-    // way up, instead of running linear and jumping at the end.
-    private static CompositionEasingFunction? EaseForSegment(
-        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float t)
-    {
-        foreach (var (time, _, ease) in keys)
-        {
-            if (time >= t && time > 0f)
-                return ease;
-        }
-        return null;
-    }
-
-    // Linear interpolation between the path's keyframes at time t.
-    private static Vector3 PositionAt(
-        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float t)
+    // Position on the path at time t, with the segment's cubic-bezier
+    // easing applied to the local progress: the fall accelerates the
+    // whole way down, the rise decelerates the whole way up.
+    private static Vector3 PositionAtEased(FlightKey[] keys, float t)
     {
         for (var i = 0; i < keys.Length - 1; i++)
         {
             var (t0, p0, _) = keys[i];
-            var (t1, p1, _) = keys[i + 1];
+            var (t1, p1, ease) = keys[i + 1];
             if (t <= t1)
             {
                 var f = t1 > t0 ? (t - t0) / (t1 - t0) : 0f;
+                if (ease is { } e)
+                    f = CubicBezierY(e.C1, e.C2, f);
                 return Vector3.Lerp(p0, p1, f);
             }
         }
         return keys[^1].Position;
     }
 
+    // Evaluate a cubic-bezier easing curve at progress x: find t with
+    // Bx(t) = x (Newton + bisection fallback), return By(t). P0=(0,0),
+    // P3=(1,1); control points in [0,1] so Bx is monotonic.
+    private static float CubicBezierY(Vector2 c1, Vector2 c2, float x)
+    {
+        if (x <= 0f)
+            return 0f;
+        if (x >= 1f)
+            return 1f;
+        // Newton iterations on Bx(t) − x = 0.
+        var t = x;
+        for (var i = 0; i < 8; i++)
+        {
+            var dx = CubicBezierDerivative(c1.X, c2.X, t);
+            if (MathF.Abs(dx) < 1e-6f)
+                break;
+            var next = t - (CubicBezierComponent(c1.X, c2.X, t) - x) / dx;
+            if (MathF.Abs(next - t) < 1e-6f)
+            {
+                t = next;
+                break;
+            }
+            t = Math.Clamp(next, 0f, 1f);
+        }
+        // Bisection fallback if Newton did not converge.
+        if (MathF.Abs(CubicBezierComponent(c1.X, c2.X, t) - x) > 1e-3f)
+        {
+            var lo = 0f;
+            var hi = 1f;
+            for (var i = 0; i < 12; i++)
+            {
+                t = (lo + hi) / 2;
+                if (CubicBezierComponent(c1.X, c2.X, t) < x)
+                    lo = t;
+                else
+                    hi = t;
+            }
+        }
+        return CubicBezierComponent(c1.Y, c2.Y, t);
+    }
+
+    // One component of a cubic bezier with P0=0, P3=1.
+    private static float CubicBezierComponent(float c1, float c2, float t)
+    {
+        var u = 1f - t;
+        return 3f * u * u * t * c1 + 3f * u * t * t * c2 + t * t * t;
+    }
+
+    // Derivative of the component above (for Newton's method).
+    private static float CubicBezierDerivative(float c1, float c2, float t)
+    {
+        var u = 1f - t;
+        return 3f * u * u * c1 + 6f * u * t * (c2 - c1) + 3f * t * t * (1f - c2);
+    }
+
     // Fountain burst (mac shootUp): 3 fountains across the bottom, wide
     // spread, arc up near the top (mac peak 0.7–1.0), then fall below.
     // Flight keys: (time, position, easing into that keyframe).
-    private static (Vector3 Start, (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] Keys) FountainPath(
-        Compositor compositor, Random random, double width, double height)
+    private static (Vector3 Start, FlightKey[] Keys) FountainPath(
+        Random random, double width, double height)
     {
         var fountains = new[] { 1.0 / 6, 0.5, 5.0 / 6 };
         var fx = (float)(width * fountains[random.Next(fountains.Length)]
@@ -593,38 +644,41 @@ public static class CelebrationConfetti
         var start = new Vector3(fx, (float)height + 20, 0);
         var apex = new Vector3(fx + drift * 0.4f, (float)height - peak, 0);
         var end = new Vector3(fx + drift, (float)height + 30, 0);
-        return (start, [(0f, start, null), (0.45f, apex, EaseOut(compositor)), (1f, end, EaseIn(compositor))]);
+        return (start, [(0f, start, null), (0.45f, apex, EaseOut), (1f, end, EaseIn)]);
     }
 
     // Petals falling straight from above (mac classicFall): no mid
     // waypoint, accelerating fall (gravity) — the old mid keyframe is
     // what read as a hitch halfway down.
-    private static (Vector3 Start, (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] Keys) FallPath(
-        Compositor compositor, Random random, double width, double height)
+    private static (Vector3 Start, FlightKey[] Keys) FallPath(
+        Random random, double width, double height)
     {
         var x0 = (float)(random.NextDouble() * width);
         var drift = (float)((random.NextDouble() - 0.5) * 60);
         var start = new Vector3(x0, -24, 0);
         var end = new Vector3(x0 + drift, (float)height + 24, 0);
-        return (start, [(0f, start, null), (1f, end, EaseIn(compositor))]);
+        return (start, [(0f, start, null), (1f, end, EaseIn)]);
     }
 
     // Embers floating up (new dreamy rise): slow, decelerating, full
     // width, fades at the top instead of falling back.
-    private static (Vector3 Start, (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] Keys) EmberPath(
-        Compositor compositor, Random random, double width, double height)
+    private static (Vector3 Start, FlightKey[] Keys) EmberPath(
+        Random random, double width, double height)
     {
         var x0 = (float)(random.NextDouble() * width);
         var drift = (float)((random.NextDouble() - 0.5) * 120);
         var start = new Vector3(x0, (float)height + 20, 0);
         var end = new Vector3(x0 + drift, -30, 0);
-        return (start, [(0f, start, null), (1f, end, EaseOut(compositor))]);
+        return (start, [(0f, start, null), (1f, end, EaseOut)]);
     }
 
-    // Standard cubic easings (decelerate up, accelerate down).
-    private static CompositionEasingFunction EaseOut(Compositor compositor)
-        => compositor.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f));
+    // Standard cubic easings (decelerate up, accelerate down) as
+    // control points — evaluated in PositionAtEased, not as
+    // CompositionEasingFunctions (a keyframe's easing would re-run
+    // per sampled interval and pulse the velocity).
+    private static readonly (Vector2 C1, Vector2 C2) EaseOut =
+        (new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f));
 
-    private static CompositionEasingFunction EaseIn(Compositor compositor)
-        => compositor.CreateCubicBezierEasingFunction(new Vector2(0.55f, 0.055f), new Vector2(0.675f, 0.19f));
+    private static readonly (Vector2 C1, Vector2 C2) EaseIn =
+        (new Vector2(0.55f, 0.055f), new Vector2(0.675f, 0.19f));
 }
