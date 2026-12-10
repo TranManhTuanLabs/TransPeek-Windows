@@ -135,14 +135,18 @@ public sealed class SystemSpeechService : IDisposable
                 OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} ({(isChainContinuation ? "chain" : "segment")} continuation)");
                 s_lastNaturalEndTicks = 0;
             }
-            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} {(isChainContinuation ? "chain" : isSegmentContinuation ? "segment" : "manual")}");
             // Rate from Settings (the TTS Speech tab, Default Speech
             // Rate, and the voice panel's Speed slider — same key).
             // SpeechSynthesizer takes 0.5 - 6.0; the setting is
             // clamped to the 0.5 - 4.0 the UI offers (the voice panel
             // offers 0.6x-4x, Settings → TTS 0.5x-4x; 4x is the
-            // mac-parity cap).
-            _synth.Options.SpeakingRate = Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0);
+            // mac-parity cap). Computed before the log line so the
+            // speed is in the log (Manh 2026-12-11: the log must say
+            // which speed the test ran at — gapMs means nothing
+            // without it).
+            var speechRate = Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0);
+            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} rate={speechRate:F1} {(isChainContinuation ? "chain" : isSegmentContinuation ? "segment" : "manual")}");
+            _synth.Options.SpeakingRate = speechRate;
             // Always set the voice explicitly (matched voice, else
             // the system default) — otherwise the voice from a
             // previous SpeakAsync would stick to the next language.
