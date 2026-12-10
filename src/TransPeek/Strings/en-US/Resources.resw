@@ -63,6 +63,9 @@
   <data name="Tray.Menu.DiagnoseOpenLog" xml:space="preserve">
     <value>Open windows.log</value>
   </data>
+  <data name="Tray.Menu.DiagnoseOpenCelebrationLog" xml:space="preserve">
+    <value>Open celebration.log</value>
+  </data>
   <data name="Tray.Menu.DiagnoseRecordLog" xml:space="preserve">
     <value>Record diagnostics log</value>
   </data>
@@ -86,6 +89,9 @@
   </data>
   <data name="App.Toast.NoWindowsLog" xml:space="preserve">
     <value>windows.log does not exist yet — use Diagnose → List windows first.</value>
+  </data>
+  <data name="App.Toast.NoCelebrationLog" xml:space="preserve">
+    <value>celebration.log does not exist yet — finish a read first.</value>
   </data>
   <data name="App.Toast.NoSelection" xml:space="preserve">
     <value>No text selected to translate.</value>
