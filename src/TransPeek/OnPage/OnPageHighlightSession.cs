@@ -34,6 +34,9 @@ public sealed class OnPageHighlightSession
     private bool _hasPendingBoundary;
     private int _sentenceIndex = -1;
     private bool _started;
+    // Last sentence index logged by UpdateHighlight (word-highlight
+    // verification below — one line per sentence change, not per tick).
+    private int _lastLoggedSentence = -1;
     // Whether the sentence/word drawing is live. The scroll fallback
     // (ShowBlockOnly) clears it: the timer keeps its pointer — the
     // voice reads on — but no stale frame from the pre-scroll probe
@@ -80,6 +83,7 @@ public sealed class OnPageHighlightSession
         _probeOffset = Math.Max(0, FindProbeOffset(_map.Words, probe.Words));
         _wordIndex = 0;
         _sentenceIndex = -1;
+        _lastLoggedSentence = -1;
         _segmentEnd = int.MaxValue;
         _started = true;
         _framesValid = true;
@@ -129,6 +133,28 @@ public sealed class OnPageHighlightSession
         return offset;
     }
 
+    // Strong same-paragraph check for the block-only fallback: the
+    // re-probed paragraph must hold the exact words being spoken
+    // right now, in order (ProbeWordAlign.FindStrongMatch — 5
+    // consecutive words, first at the timer pointer). A different
+    // paragraph essentially never matches, so this never washes the
+    // wrong text (the old SharesAnyWord gate passed on one shared
+    // word; company log #338: 48x block-only vs 9x re-shown).
+    public bool TryStrongMatch(WordProbeResult probe)
+    {
+        if (!_started || _map is null)
+            return false;
+        var probeTexts = probe.Words.Select(w => w.Text).ToList();
+        var offset = ProbeWordAlign.FindStrongMatch(_map.Words, _wordIndex, probeTexts);
+        if (offset < 0)
+        {
+            OnPageSpikeLog.AppendLine($"[Spike] re-probe strong match failed word={_wordIndex}, staying hidden");
+            return false;
+        }
+        OnPageSpikeLog.AppendLine($"[Spike] re-probe strong match ok offset={offset} word={_wordIndex}");
+        return true;
+    }
+
     // Swap in fresh frames after the page scrolled/moved (bước 4):
     // the pointer keeps its place — the voice kept reading while the
     // overlay was hidden, so the highlight resumes from where the
@@ -142,6 +168,10 @@ public sealed class OnPageHighlightSession
         _probeOffset = probeOffset;
         _framesValid = true;
         _sentenceIndex = _map.SentenceIndexForWord(_wordIndex);
+        // The restore is logged with the pointer, so the next log
+        // round can prove the word layer came back after a scroll
+        // (company log #338: the word highlight never returned).
+        OnPageSpikeLog.AppendLine($"[Spike] highlight realigned word={_wordIndex} sentence={_sentenceIndex}");
         UpdateHighlight();
     }
 
@@ -154,6 +184,10 @@ public sealed class OnPageHighlightSession
     {
         if (!_started || _map is null)
             return;
+        // Log once per transition into block-only (the word layer
+        // stays off until the next successful RealignProbe).
+        if (_framesValid)
+            OnPageSpikeLog.AppendLine("[Spike] highlight word layer off (block only)");
         _framesValid = false;
         _overlay.UpdateHighlight(new HighlightFrame([], Rectangle.Empty, Rectangle.Empty, Rectangle.Empty));
     }
@@ -196,6 +230,7 @@ public sealed class OnPageHighlightSession
         _probe = null;
         _clusters = null;
         _sentenceIndex = -1;
+        _lastLoggedSentence = -1;
         _segmentEnd = int.MaxValue;
         _hasPendingBoundary = false;
         _currentWpm = 0;
@@ -313,6 +348,16 @@ public sealed class OnPageHighlightSession
         var wordRect = WordRectFor(_wordIndex);
         var clusterRect = ClusterRectFor(range);
         var lineRect = FollowedLineRect(sentenceRect, clusterRect);
+        // Word-highlight verification (this round): one line per
+        // sentence change with the pointer and whether the word
+        // frame was actually drawn — the next log round can prove
+        // the word highlight runs instead of only the sentence
+        // fill (company log #338 had no per-word paint lines).
+        if (_sentenceIndex != _lastLoggedSentence)
+        {
+            _lastLoggedSentence = _sentenceIndex;
+            OnPageSpikeLog.AppendLine($"[Spike] highlight word={_wordIndex} sentence={_sentenceIndex} wordDrawn={!wordRect.IsEmpty}");
+        }
         _overlay.UpdateHighlight(new HighlightFrame(sentenceFrames, wordRect, clusterRect, lineRect));
     }
 
