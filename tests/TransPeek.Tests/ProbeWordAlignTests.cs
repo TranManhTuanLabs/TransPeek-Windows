@@ -97,22 +97,65 @@ public sealed class ProbeWordAlignTests
     }
 
     [Fact]
-    public void SharesAnyWord_TrueWhenOneCoreOverlaps()
+    public void StrongMatch_FindsRunAtPointer()
     {
-        Assert.True(ProbeWordAlign.SharesAnyWord(
-            new[] { "Nhận", "ca:" },
-            new[] { "Nhận", "ca", ":" }));
-        Assert.False(ProbeWordAlign.SharesAnyWord(
-            new[] { "Kiểm", "tra" },
-            new[] { "Báo", "cáo" }));
+        // The run at the currently spoken word is found first.
+        Assert.Equal(2, ProbeWordAlign.FindStrongMatch(
+            new[] { "Nhận", "ca", "Kiểm", "tra", "thiết", "bị", "hôm", "nay" },
+            pointerWordIndex: 2,
+            new[] { "Báo", "cáo", "Kiểm", "tra", "thiết", "bị", "hôm" }));
     }
 
     [Fact]
-    public void PunctuationOnly_DoesNotCountAsSharedWord()
+    public void StrongMatch_DifferentParagraphSharingCommonWords_ReturnsMinusOne()
     {
-        // A shared ":" proves nothing about the paragraph.
-        Assert.False(ProbeWordAlign.SharesAnyWord(
-            new[] { "Kiểm", ":" },
-            new[] { "Báo", ":" }));
+        // Company log #338: a different paragraph shares common words
+        // ("các", "việc") with the spoken text but never the 5-word
+        // run — the old SharesAnyWord gate passed it and washed the
+        // wrong paragraph.
+        Assert.Equal(-1, ProbeWordAlign.FindStrongMatch(
+            new[] { "Nhận", "ca", "phổ", "biến", "các", "nội", "dung", "mới" },
+            pointerWordIndex: 0,
+            new[] { "Báo", "cáo", "các", "công", "việc", "nội", "bộ", "mới" }));
+    }
+
+    [Fact]
+    public void StrongMatch_ScanFindsRunAwayFromPointer()
+    {
+        // The pointer run is not in the probe (degraded walk), but a
+        // run later in the spoken text is — still the same paragraph.
+        Assert.Equal(0, ProbeWordAlign.FindStrongMatch(
+            new[] { "A", "B", "C", "D", "E", "F", "G", "H" },
+            pointerWordIndex: 0,
+            new[] { "D", "E", "F", "G", "H", "X", "Y" }));
+    }
+
+    [Fact]
+    public void StrongMatch_ShortSpokenText_UsesWholeText()
+    {
+        Assert.Equal(1, ProbeWordAlign.FindStrongMatch(
+            new[] { "Kiểm", "tra", "thiết" },
+            pointerWordIndex: 0,
+            new[] { "Nhận", "Kiểm", "tra", "thiết" }));
+    }
+
+    [Fact]
+    public void StrongMatch_PunctuationSplit_Matches()
+    {
+        // Spoken "ca:" vs probed "ca" ":" inside the run.
+        Assert.Equal(0, ProbeWordAlign.FindStrongMatch(
+            new[] { "Nhận", "ca:", "Nghe", "tổ", "trưởng", "phổ", "biến" },
+            pointerWordIndex: 0,
+            new[] { "Nhận", "ca", ":", "Nghe", "tổ", "trưởng", "phổ" }));
+    }
+
+    [Fact]
+    public void StrongMatch_TooShortSpokenText_ReturnsMinusOne()
+    {
+        // One word can never prove a paragraph — stay hidden.
+        Assert.Equal(-1, ProbeWordAlign.FindStrongMatch(
+            new[] { "Kiểm" },
+            pointerWordIndex: 0,
+            new[] { "Kiểm", "tra" }));
     }
 }

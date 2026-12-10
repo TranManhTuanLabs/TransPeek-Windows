@@ -145,27 +145,41 @@ public static class ProbeWordAlign
         return first.Value.Start;
     }
 
-    // Whether any spoken word core appears in the probed words at
-    // all — a weak same-paragraph signal for the block fallback (the
-    // re-probed paragraph is the one being read, just with frames
-    // the aligner cannot trust). Punctuation-only spoken words do
-    // not count (a shared ":" proves nothing).
-    public static bool SharesAnyWord(
-        IReadOnlyList<string> spokenWords, IReadOnlyList<string> probeWords)
+    // Strong same-paragraph signal for the scroll re-show gate: a
+    // run of `runLength` consecutive spoken words, in order, inside
+    // the probed words — first at the currently spoken word (the
+    // most discriminating run: a different paragraph essentially
+    // never holds the exact words being spoken right now, in
+    // order), then anywhere in the spoken text. Returns the probe
+    // word index of the run, or -1. Replaces SharesAnyWord (one
+    // shared word core — common words like "các"/"và" appear in
+    // every paragraph, so it washed the wrong paragraph after a
+    // scroll; company log #338: 48x block-only vs 9x re-shown).
+    public static int FindStrongMatch(
+        IReadOnlyList<string> spokenWords, int pointerWordIndex,
+        IReadOnlyList<string> probeWords, int runLength = 5)
     {
-        var probeCores = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var probeWord in probeWords)
+        if (spokenWords.Count == 0 || probeWords.Count == 0)
+            return -1;
+        var spokenTokens = Normalize(spokenWords);
+        var probeTokens = Normalize(probeWords);
+        var run = Math.Min(runLength, spokenWords.Count);
+        if (run < 2)
+            return -1;
+        // Run at the pointer first (clamped so the run fits).
+        var at = Math.Clamp(pointerWordIndex, 0, Math.Max(0, spokenWords.Count - run));
+        var found = MatchRun(spokenTokens, at, run, probeTokens, 0);
+        if (found is not null)
+            return found.Value.Start;
+        // Then any run of the same length in the spoken text.
+        for (var start = 0; start + run <= spokenWords.Count; start++)
         {
-            var core = Core(probeWord);
-            if (core.Length > 0)
-                probeCores.Add(core);
+            if (start == at)
+                continue;
+            found = MatchRun(spokenTokens, start, run, probeTokens, 0);
+            if (found is not null)
+                return found.Value.Start;
         }
-        foreach (var spokenWord in spokenWords)
-        {
-            var core = Core(spokenWord);
-            if (core.Length > 0 && probeCores.Contains(core))
-                return true;
-        }
-        return false;
+        return -1;
     }
 }
