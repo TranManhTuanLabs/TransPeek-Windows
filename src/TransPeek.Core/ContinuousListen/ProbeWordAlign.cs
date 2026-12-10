@@ -70,13 +70,23 @@ public static class ProbeWordAlign
                 tokens.Add(new Token(word, i));
                 continue;
             }
+            // Leading/trailing punctuation, one token per char — a
+            // space inside the run is not a token (a provider can glue
+            // a list marker to the first word, "• Kiểm" in Word: the
+            // space between marker and word must not break the run).
             for (var k = 0; k < first; k++)
-                tokens.Add(new Token(word[k].ToString(), i));
+            {
+                if (!char.IsWhiteSpace(word[k]))
+                    tokens.Add(new Token(word[k].ToString(), i));
+            }
             var core = Core(word);
             if (core.Length > 0)
                 tokens.Add(new Token(core, i));
             for (var k = last + 1; k < word.Length; k++)
-                tokens.Add(new Token(word[k].ToString(), i));
+            {
+                if (!char.IsWhiteSpace(word[k]))
+                    tokens.Add(new Token(word[k].ToString(), i));
+            }
         }
         return tokens;
     }

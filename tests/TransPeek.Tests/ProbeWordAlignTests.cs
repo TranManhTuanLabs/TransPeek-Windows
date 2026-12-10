@@ -11,6 +11,19 @@ namespace TransPeek.Tests;
 public sealed class ProbeWordAlignTests
 {
     [Fact]
+    public void BulletGluedToFirstWord_MatchesSplitSpokenWords()
+    {
+        // Word returns the bullet glued to the first word ("• Kiểm")
+        // while the spoken text splits them ("•", "Kiểm"): the space
+        // between marker and word must not break the run (company
+        // log #349: bullet sessions failed to align at all).
+        Assert.Equal(0, ProbeWordAlign.FindOffset(
+            new[] { "•", "Kiểm", "tra" },
+            new[] { "• Kiểm", "tra", "thiết" },
+            take: 3, verify: 0));
+    }
+
+    [Fact]
     public void AttachedPunctuation_MatchesSplitProbeWords()
     {
         // Company log #331: spoken "Nhận ca:" vs probed "Nhận" "ca" ":".
