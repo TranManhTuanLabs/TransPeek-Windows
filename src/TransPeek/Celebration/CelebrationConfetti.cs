@@ -3,7 +3,10 @@
 // the last one — Fountain (party-popper burst from below, 3 fountains
 // across the bottom), FallingPetals (paper and ribbons drifting down),
 // FloatingEmbers (slow dreamy rise). Shapes: circles, gold diamonds,
-// twisting ribbons, rounded paper, dots. The play triangle is gone
+// twisting ribbons, rounded paper, dots. Materials (2026-12-11, Manh:
+// native brushes only, no new package): matte solid, foil linear
+// gradient, glossy radial bead, glow radial dot — only the brush
+// changes, same visual, same clip, same motion.
 // (2026-12-11, Manh's call): its FontIcon was hung on the host at
 // runtime, the prime crash suspect — #332 crashed twice with the same
 // signature (0xc000027b, offset 0x3a7515), both times while a Fountain
@@ -148,17 +151,26 @@ public static class CelebrationConfetti
             // were drawn (the #322 diagnostic proved only the
             // visual type matters, so there is no control group now).
             var counts = new int[Enum.GetValues<ParticleKind>().Length];
+            var foil = 0;
+            var bead = 0;
+            var glow = 0;
             var longest = TimeSpan.Zero;
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals, end) = CreateParticle(compositor, random, style, palette, width, height);
+                var (kind, visuals, end, material) = CreateParticle(compositor, random, style, palette, width, height);
                 if (end > longest)
                     longest = end;
                 counts[(int)kind]++;
+                if (material == ParticleMaterial.Foil)
+                    foil++;
+                else if (material == ParticleMaterial.Bead)
+                    bead++;
+                else if (material == ParticleMaterial.Glow)
+                    glow++;
                 foreach (var visual in visuals)
                     container.Children.InsertAtTop(visual);
             }
-            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]}");
+            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]} foil={foil} bead={bead} glow={glow}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
@@ -260,6 +272,12 @@ public static class CelebrationConfetti
     // prime crash suspect, see the file header).
     private enum ParticleKind { Circle, Paper, Diamond, Ribbon, Dot }
 
+    // Particle material — only the brush differs (Matte = solid color
+    // as before; Foil = linear gradient light→color→dark; Bead =
+    // radial gradient bright center→color edge; Glow = radial gradient
+    // color→transparent). No new visual, no new XAML child.
+    private enum ParticleMaterial { Matte, Foil, Bead, Glow }
+
     // One particle: one SpriteVisual per piece, each cut to its shape
     // by a clip. It rides the flight path (with the sway baked in as
     // the lateral offset at the sampled keyframes) and fades, and
@@ -269,13 +287,15 @@ public static class CelebrationConfetti
     // Ribbons twist around their long axis (Y rotation) instead of
     // tumbling in-plane — a capsule tumbling in-plane reads as a
     // straight stick.
-    private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals, TimeSpan End) CreateParticle(
+    private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals, TimeSpan End, ParticleMaterial Material) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
         (byte R, byte G, byte B)[] palette, double width, double height)
     {
         var (kind, color, size, duration, delay, sway, spin, rock, swayWaves) =
             RollParticle(random, style, palette);
         var parts = CreateClipped(compositor, random, kind, color, size);
+        // One piece per particle, so the material is the piece's.
+        var material = parts[0].Material;
 
         var (start, keys) = style switch
         {
@@ -290,7 +310,7 @@ public static class CelebrationConfetti
             ? MathF.PI / 4
             : spin != 0f || rock != 0f ? (float)(random.NextDouble() * 2 * Math.PI) : 0f;
         var visuals = new List<Visual>(parts.Count);
-        foreach (var (visual, offset) in parts)
+        foreach (var (visual, offset, _) in parts)
         {
             // Ribbons twist around their long axis (Y); everything
             // else tumbles/rocks in-plane (Z).
@@ -341,7 +361,7 @@ public static class CelebrationConfetti
 
             visuals.Add(visual);
         }
-        return (kind, visuals, delay + duration);
+        return (kind, visuals, delay + duration, material);
     }
 
     // Roll one particle's traits (mac ConfettiView.swift): shape mix,
@@ -453,11 +473,13 @@ public static class CelebrationConfetti
     // diamond is a square with softened corners, tumbled from 45°.
     // Each piece carries its offset from the particle origin, so the
     // flight animation can shift it into place.
-    private static IReadOnlyList<(Visual Visual, Vector3 Offset)> CreateClipped(
+    private static IReadOnlyList<(Visual Visual, Vector3 Offset, ParticleMaterial Material)> CreateClipped(
         Compositor compositor, Random random, ParticleKind kind,
         (byte R, byte G, byte B) color, float size)
     {
-        var brush = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B));
+        // Material is only the brush (matte/foil/bead/glow) — the
+        // visual, clip and motion stay the same for every material.
+        var (brush, material) = BrushFor(compositor, random, kind, color);
         switch (kind)
         {
             case ParticleKind.Circle:
@@ -469,7 +491,7 @@ public static class CelebrationConfetti
                 ellipse.Center = new Vector2(radius, radius);
                 ellipse.Radius = new Vector2(radius, radius);
                 circle.Clip = compositor.CreateGeometricClip(ellipse);
-                return [(circle, Vector3.Zero)];
+                return [(circle, Vector3.Zero, material)];
             case ParticleKind.Diamond:
                 // Gold quadrilateral: a square with softened corners.
                 var diamond = NewClipped(compositor, brush, new Vector2(size, size));
@@ -478,7 +500,7 @@ public static class CelebrationConfetti
                 var corner = size * 0.2f;
                 square.CornerRadius = new Vector2(corner, corner);
                 diamond.Clip = compositor.CreateGeometricClip(square);
-                return [(diamond, Vector3.Zero)];
+                return [(diamond, Vector3.Zero, material)];
             case ParticleKind.Ribbon:
                 // Long fluttering streamer: thin capsule. The twist
                 // (Y-axis spin) is set on the visual in CreateParticle.
@@ -488,7 +510,7 @@ public static class CelebrationConfetti
                 strip.Size = new Vector2(w, size);
                 strip.CornerRadius = new Vector2(w / 2, w / 2);
                 ribbon.Clip = compositor.CreateGeometricClip(strip);
-                return [(ribbon, new Vector3((size - w) / 2, 0, 0))];
+                return [(ribbon, new Vector3((size - w) / 2, 0, 0), material)];
             default:
                 // Rounded paper (mac rectangle, corners softened).
                 var pw = size;
@@ -499,13 +521,112 @@ public static class CelebrationConfetti
                 var r = Math.Min(pw, ph) * 0.4f;
                 rounded.CornerRadius = new Vector2(r, r);
                 paper.Clip = compositor.CreateGeometricClip(rounded);
-                return [(paper, Vector3.Zero)];
+                return [(paper, Vector3.Zero, material)];
         }
     }
 
-    // Plain colored SpriteVisual, centered for an in-place tumble.
+    // Roll one material per particle, by kind: beads read on round
+    // pieces, foil on flat pieces, glow on dots. The mix lands near
+    // ~50% matte / ~40% gradient / ~10% glow per burst.
+    private static ParticleMaterial RollMaterial(Random random, ParticleKind kind)
+    {
+        var roll = random.NextDouble();
+        return kind switch
+        {
+            ParticleKind.Circle => roll < 0.5 ? ParticleMaterial.Matte : ParticleMaterial.Bead,
+            ParticleKind.Dot => roll < 0.4 ? ParticleMaterial.Matte : ParticleMaterial.Glow,
+            ParticleKind.Ribbon => roll < 0.6 ? ParticleMaterial.Matte : ParticleMaterial.Foil,
+            _ => roll < 0.5 ? ParticleMaterial.Matte : ParticleMaterial.Foil,
+        };
+    }
+
+    // Particle material brush (Microsoft Learn, Windows App SDK 1.8:
+    // Compositor.CreateLinearGradientBrush / CreateRadialGradientBrush,
+    // CompositionColorGradientStop (Offset + Color), StartPoint /
+    // EndPoint, EllipseCenter / EllipseRadius, GradientOriginOffset;
+    // radial rendering needs Windows 10 1903+, target is 22000).
+    // Coordinates are 0–1 relative (MappingMode default, as in the
+    // Learn examples) — no absolute pixel math.
+    private static (CompositionBrush Brush, ParticleMaterial Material) BrushFor(
+        Compositor compositor, Random random, ParticleKind kind,
+        (byte R, byte G, byte B) color)
+    {
+        var material = RollMaterial(random, kind);
+        var baseColor = Windows.UI.Color.FromArgb(255, color.R, color.G, color.B);
+        switch (material)
+        {
+            case ParticleMaterial.Foil:
+                // Metallic foil: light → color → dark. Flat pieces get
+                // a random diagonal; ribbons run the sheen along the
+                // body for satin. Gold diamonds keep their gold.
+                var foil = compositor.CreateLinearGradientBrush();
+                foil.ColorStops.Add(compositor.CreateColorGradientStop(0f, Lighten(baseColor, 0.45f)));
+                foil.ColorStops.Add(compositor.CreateColorGradientStop(0.5f, baseColor));
+                foil.ColorStops.Add(compositor.CreateColorGradientStop(1f, Darken(baseColor, 0.55f)));
+                if (kind == ParticleKind.Ribbon)
+                {
+                    foil.StartPoint = new Vector2(0.5f, 0f);
+                    foil.EndPoint = new Vector2(0.5f, 1f);
+                }
+                else if (random.Next(2) == 0)
+                {
+                    foil.StartPoint = new Vector2(0f, 0f);
+                    foil.EndPoint = new Vector2(1f, 1f);
+                }
+                else
+                {
+                    foil.StartPoint = new Vector2(1f, 0f);
+                    foil.EndPoint = new Vector2(0f, 1f);
+                }
+                return (foil, material);
+            case ParticleMaterial.Bead:
+                // Glossy bead: bright center fading to color at the
+                // edge, highlight offset so the light feels off-center.
+                var bead = compositor.CreateRadialGradientBrush();
+                bead.EllipseCenter = new Vector2(0.5f, 0.5f);
+                bead.EllipseRadius = new Vector2(0.5f, 0.5f);
+                bead.GradientOriginOffset = new Vector2(
+                    (float)(random.NextDouble() - 0.5) * 0.3f,
+                    (float)(random.NextDouble() - 0.5) * 0.3f);
+                bead.ColorStops.Add(compositor.CreateColorGradientStop(0f, Lighten(baseColor, 0.7f)));
+                bead.ColorStops.Add(compositor.CreateColorGradientStop(0.6f, baseColor));
+                bead.ColorStops.Add(compositor.CreateColorGradientStop(1f, Darken(baseColor, 0.6f)));
+                return (bead, material);
+            case ParticleMaterial.Glow:
+                // Sparkle dot: color fading to transparent at the edge.
+                var glow = compositor.CreateRadialGradientBrush();
+                glow.EllipseCenter = new Vector2(0.5f, 0.5f);
+                glow.EllipseRadius = new Vector2(0.5f, 0.5f);
+                glow.ColorStops.Add(compositor.CreateColorGradientStop(0f, baseColor));
+                glow.ColorStops.Add(compositor.CreateColorGradientStop(1f, Windows.UI.Color.FromArgb(0, color.R, color.G, color.B)));
+                return (glow, material);
+            default:
+                return (compositor.CreateColorBrush(baseColor), material);
+        }
+    }
+
+    // Lerp a color toward white (foil highlight / bead center).
+    private static Windows.UI.Color Lighten(Windows.UI.Color color, float amount)
+    {
+        return Windows.UI.Color.FromArgb(color.A,
+            (byte)Math.Clamp(color.R + (255 - color.R) * amount, 0f, 255f),
+            (byte)Math.Clamp(color.G + (255 - color.G) * amount, 0f, 255f),
+            (byte)Math.Clamp(color.B + (255 - color.B) * amount, 0f, 255f));
+    }
+
+    // Scale a color toward black (foil / bead edge).
+    private static Windows.UI.Color Darken(Windows.UI.Color color, float factor)
+    {
+        return Windows.UI.Color.FromArgb(color.A,
+            (byte)(color.R * factor),
+            (byte)(color.G * factor),
+            (byte)(color.B * factor));
+    }
+
+    // SpriteVisual (solid or gradient brush), centered for an
+    // in-place tumble.
     private static SpriteVisual NewClipped(
-        Compositor compositor, CompositionColorBrush brush, Vector2 size)
+        Compositor compositor, CompositionBrush brush, Vector2 size)
     {
         var visual = compositor.CreateSpriteVisual();
         visual.Size = size;
