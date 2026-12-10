@@ -8,6 +8,7 @@
 using System.Drawing;
 using System.Threading;
 using Microsoft.UI.Dispatching;
+using TransPeek.Core.ContinuousListen;
 using TransPeek.Interop;
 
 namespace TransPeek.OnPage;
@@ -227,7 +228,29 @@ public sealed class OnPageSpike
             if (offset < 0)
             {
                 _lastReprobeRect = result.ParagraphRect;
-                OnPageSpikeLog.AppendLine("[Spike] re-probe words do not match spoken text, staying hidden");
+                // The words do not align — but when the re-probed
+                // paragraph still shares words with the spoken text
+                // it IS the paragraph being read (same paragraph,
+                // frames untrusted, e.g. a degraded Chrome walk):
+                // show the block wash so the paragraph stays marked
+                // instead of going dark, hold the word drawing, and
+                // keep retrying the align on later stable polls. A
+                // paragraph with no shared word is a different one
+                // (scrolled far) — stay hidden, never wash the wrong
+                // text.
+                if (!SharesSpokenWord(result))
+                {
+                    OnPageSpikeLog.AppendLine("[Spike] re-probe words do not match spoken text, staying hidden");
+                    return;
+                }
+                var fallbackRect = ShowFramesFor(result);
+                if (fallbackRect.IsEmpty)
+                {
+                    OnPageSpikeLog.AppendLine("[Spike] re-probe paragraph outside app window, staying hidden");
+                    return;
+                }
+                _session.ShowBlockOnly();
+                OnPageSpikeLog.AppendLine("[Spike] re-probe align failed, showing block only");
                 return;
             }
             var windowRect = ShowFramesFor(result);
@@ -247,6 +270,15 @@ public sealed class OnPageSpike
             OnPageSpikeLog.AppendLine($"[Spike] re-show failed: {ex.GetType().Name} {ex.Message}");
         }
     }
+
+    // Whether the re-probed paragraph shares any word core with the
+    // text being read (the block-fallback guard in ReShowResult):
+    // the spoken text is tokenized the same way the segmenter sees
+    // it, and the probe words are the re-probe's own words.
+    private bool SharesSpokenWord(WordProbeResult result)
+        => ProbeWordAlign.SharesAnyWord(
+            TextTokenizer.Tokenize(_currentText).Select(w => w.Text).ToList(),
+            result.Words.Select(w => w.Text).ToList());
 
     // Position + draw the overlay for a probe result (shared by the
     // first show and the scroll re-show). Returns the window rect, or
@@ -347,7 +379,15 @@ public sealed class OnPageSpike
             return;
         }
         _stablePolls++;
-        if (Volatile.Read(ref _overlayHidden) == 1 && _stablePolls >= 2 && !RectsNear(rect, _lastReprobeRect))
+        // A failed re-probe blocks retries while the paragraph sits
+        // still (the _lastReprobeRect gate — no probe storm) — but
+        // not forever: after ~3s of stillness (10 polls) the gate
+        // opens for one more try (company log #331: a single failed
+        // align hid the overlay for the rest of the session). The
+        // attempt resets _stablePolls, so a repeated failure waits
+        // another ~3s.
+        if (Volatile.Read(ref _overlayHidden) == 1 && _stablePolls >= 2
+            && (!RectsNear(rect, _lastReprobeRect) || _stablePolls >= 10))
         {
             // Only re-show when the paragraph is at least partly
             // inside the app window (fully scrolled away -> no probe,

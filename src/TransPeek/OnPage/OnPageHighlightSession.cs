@@ -34,6 +34,12 @@ public sealed class OnPageHighlightSession
     private bool _hasPendingBoundary;
     private int _sentenceIndex = -1;
     private bool _started;
+    // Whether the sentence/word drawing is live. The scroll fallback
+    // (ShowBlockOnly) clears it: the timer keeps its pointer — the
+    // voice reads on — but no stale frame from the pre-scroll probe
+    // is drawn at the new window position. The next RealignProbe
+    // restores it.
+    private bool _framesValid = true;
     // The timer's pace in words per minute at the current speech
     // rate, and whether it is waiting at the segment end (both for
     // the drift logs below — the next log round calibrates the base
@@ -76,6 +82,7 @@ public sealed class OnPageHighlightSession
         _sentenceIndex = -1;
         _segmentEnd = int.MaxValue;
         _started = true;
+        _framesValid = true;
         _waitingAtEnd = false;
         if (_hasPendingBoundary)
         {
@@ -133,8 +140,22 @@ public sealed class OnPageHighlightSession
             return;
         _probe = probe;
         _probeOffset = probeOffset;
+        _framesValid = true;
         _sentenceIndex = _map.SentenceIndexForWord(_wordIndex);
         UpdateHighlight();
+    }
+
+    // Show the block wash only (scroll fallback in OnPageSpike):
+    // clear the sentence/word/cluster/line state and the blur region,
+    // so the paragraph reads as one block with no tint and no stale
+    // frames. The timer keeps its pointer — the voice reads on — and
+    // the next RealignProbe restores the full highlight from it.
+    public void ShowBlockOnly()
+    {
+        if (!_started || _map is null)
+            return;
+        _framesValid = false;
+        _overlay.UpdateHighlight(new HighlightFrame([], Rectangle.Empty, Rectangle.Empty, Rectangle.Empty));
     }
 
     // A segment started speaking: the timer's boundary moves to it.
@@ -169,6 +190,7 @@ public sealed class OnPageHighlightSession
     public void Stop()
     {
         _started = false;
+        _framesValid = true;
         _timer.Stop();
         _map = null;
         _probe = null;
@@ -280,7 +302,7 @@ public sealed class OnPageHighlightSession
     // single-word frame.
     private void UpdateHighlight()
     {
-        if (!_started || _map is null || _probe is null || _sentenceIndex < 0)
+        if (!_started || _map is null || _probe is null || _sentenceIndex < 0 || !_framesValid)
             return;
         var range = _map.SentenceRange(_sentenceIndex);
         var sentenceFrames = FramesForRange(range);
