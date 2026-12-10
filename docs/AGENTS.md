@@ -147,10 +147,11 @@
   (feature/fastread-speaker-style2):** ArrowExpand **E9E3** (gạch
   chéo 2 đầu mũi tên — nút Maximize, thay ô vuông E922 trông như
   stop; đã xem ảnh glyph thật trên trang Segoe Fluent Icons).
-- **Glyph đã kiểm chứng trên Microsoft Learn 2026-12-11
-  (feature/celebration-confetti):** Play **E768** (tam giác nút
-  play — hạt pháo thay sao; dùng FontIcon, repo đã dùng E768 ở
-  TranslatePanelWindow/SpeakerIndicatorWindow).
+- **Glyph Play E768 ĐÃ BỎ (2026-12-11, feature/celebration-confetti):**
+  tam giác nút play từng là hạt pháo (FontIcon E768) nhưng đã xóa hẳn —
+  nghi phạm chính của crash #332 (2 lần cùng chữ ký 0xc000027b, offset
+  0x3a7515); thoi vàng thay sao là đủ. Nếu sau này muốn lại tam giác
+  thì làm bằng cách khác, không treo FontIcon lúc chạy.
 - **Bài học drag chuột (2026-11-21):** `IsLeftButtonPressed` ĐÚNG
   cả với touch (touch chạm mặt cũng là "primary action") — muốn
   chỉ chuột thì gate bằng `PointerDeviceType.Mouse`

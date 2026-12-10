@@ -3,21 +3,25 @@
 // the last one — Fountain (party-popper burst from below, 3 fountains
 // across the bottom), FallingPetals (paper and ribbons drifting down),
 // FloatingEmbers (slow dreamy rise). Shapes: circles, gold diamonds,
-// play triangles, twisting ribbons, rounded paper, dots. Redesign
+// twisting ribbons, rounded paper, dots. The play triangle is gone
+// (2026-12-11, Manh's call): its FontIcon was hung on the host at
+// runtime, the prime crash suspect — #332 crashed twice with the same
+// signature (0xc000027b, offset 0x3a7515), both times while a Fountain
+// burst (where the glyph spun full turns) was live. The gold diamond
+// already replaces the star well enough (Manh offered quadrilateral /
+// play button, one is enough). Every remaining shape is a plain
+// Composition SpriteVisual, proven safe by #308/#325. Redesign
 // 2026-12-11 (Manh test #325: all kinds showed, but only Fountain
 // read well; the other two crawled/hopped; ribbons and the star's
 // bars read as straight sticks): ribbons now twist around their long
 // axis (Y rotation, 2–3 turns) instead of tumbling in-plane; the star
-// cross is gone — replaced by a diamond (square at 45°) and a play
-// triangle (FontIcon glyph E768, verified on Microsoft Learn, already
-// used in this repo); petals and embers rock gently instead of
-// spinning like propellers; the flight easing now applies to every
-// sampled segment (before, only the path's own keyframes carried an
-// ease, so 75% of the flight ran linear then jumped speed at the
-// end — that is what read as a hop/crawl). Each particle is ONE
-// SpriteVisual (the play triangle is a FontIcon's element visual),
-// a direct child of the top container — the flat structure of #308,
-// which rendered. Verdict from the #322 diagnostic (Manh test: only
+// cross is gone — replaced by a gold diamond (square at 45°); petals
+// and embers rock gently instead of spinning like propellers; the
+// flight easing now applies to every sampled segment (before, only
+// the path's own keyframes carried an ease, so 75% of the flight ran
+// linear then jumped speed at the end — that is what read as a
+// hop/crawl). Each particle is ONE SpriteVisual, a direct child of
+// the top container — the flat structure of #308, which rendered. Verdict from the #322 diagnostic (Manh test: only
 // the rectangles showed): ShapeVisual itself never draws in this host
 // — it attaches and runs its full duration but paints nothing — so
 // ShapeVisual is gone entirely. SpriteVisual pieces are cut to shape
@@ -27,8 +31,8 @@
 // one Offset animation (the sway is the lateral offset at the sampled
 // keyframes), spin/rock and fade ride the visual itself, exactly like
 // #308's SpriteVisual. The log line "diag clipped=90 circle=..
-// paper=.. diamond=.. play=.. ribbon=.. dot=.." records the shape
-// mix for the next test.
+// paper=.. diamond=.. ribbon=.. dot=.." records the shape mix for
+// the next test.
 // No Lottie (Manh 2026-12-03): particles are Composition
 // SpriteVisuals (API names verified on Microsoft Learn before
 // writing), animated by the compositor at 60 FPS independent of the
@@ -38,12 +42,9 @@
 
 using System.Diagnostics;
 using System.Numerics;
-using Windows.Foundation;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Media;
 
 namespace TransPeek.Celebration;
 
@@ -118,14 +119,6 @@ public static class CelebrationConfetti
             var container = compositor.CreateContainerVisual();
             container.Size = new Vector2((float)width, (float)height);
 
-            // Play triangles are FontIcons, so they live as XAML
-            // children of the host (a Grid in all three call sites)
-            // — their element visuals ride the same Composition
-            // animations as the SpriteVisuals. They are removed in
-            // Detach, together with the container.
-            var hostPanel = host as Panel;
-            var glyphs = new List<FontIcon>();
-
             // One scoped batch: its Completed fires when the longest
             // particle animation ends, so cleanup needs no timer.
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -137,12 +130,12 @@ public static class CelebrationConfetti
             var counts = new int[Enum.GetValues<ParticleKind>().Length];
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals) = CreateParticle(compositor, random, style, palette, width, height, hostPanel, glyphs);
+                var (kind, visuals) = CreateParticle(compositor, random, style, palette, width, height);
                 counts[(int)kind]++;
                 foreach (var visual in visuals)
                     container.Children.InsertAtTop(visual);
             }
-            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} play={counts[(int)ParticleKind.Play]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]}");
+            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
@@ -152,18 +145,45 @@ public static class CelebrationConfetti
             // whether the batch ended at once (nothing could show) or
             // lived the full burst.
             var shownAt = Stopwatch.StartNew();
+            var detached = false;
             RoutedEventHandler? unloaded = null;
             void Detach(string reason)
             {
-                ElementCompositionPreview.SetElementChildVisual(host, null);
-                if (hostPanel is not null)
+                // batch.Completed can fire off the UI thread
+                // (CompositionScopedBatch is agile / ThreadingModel.Both
+                // — Microsoft Learn): Detach touches XAML, so marshal
+                // it. A throw here used to crash the app (0xc000027b,
+                // #332 01:02 + 01:14, same fault offset 0x3a7515):
+                // Detach runs outside Show's try, so it must never throw.
+                if (!host.DispatcherQueue.HasThreadAccess)
                 {
-                    foreach (var glyph in glyphs)
-                        hostPanel.Children.Remove(glyph);
+                    if (host.DispatcherQueue.TryEnqueue(() => Detach(reason)))
+                        return;
+                    // Queue shutting down: run here, guarded — the
+                    // try/catch below logs instead of crashing.
                 }
-                CelebrationLog.Line($"detached after {shownAt.ElapsedMilliseconds}ms via {reason}");
-                if (unloaded is not null)
-                    host.Unloaded -= unloaded;
+                if (detached)
+                    return;
+                detached = true;
+                try
+                {
+                    // Only clear the child visual if it is still this
+                    // burst's container: a newer burst may have attached
+                    // its own container since — an old Detach must not
+                    // kill it.
+                    if (ElementCompositionPreview.GetElementChildVisual(host) == container)
+                        ElementCompositionPreview.SetElementChildVisual(host, null);
+                    CelebrationLog.Line($"detached after {shownAt.ElapsedMilliseconds}ms via {reason}");
+                }
+                catch (Exception ex)
+                {
+                    CelebrationLog.Line($"detach exception: {ex.GetType().Name}: {ex.Message}");
+                }
+                finally
+                {
+                    if (unloaded is not null)
+                        host.Unloaded -= unloaded;
+                }
             }
             unloaded = (_, _) => Detach("unloaded");
             host.Unloaded += unloaded;
@@ -197,28 +217,26 @@ public static class CelebrationConfetti
 
     // Particle kinds — mac has circle/rectangle/star/ribbon; Windows
     // adds a tiny dot for the ember style. The star cross is gone
-    // (#325: its straight bars read as sticks): a gold diamond and a
-    // play triangle take its place.
-    private enum ParticleKind { Circle, Paper, Diamond, Play, Ribbon, Dot }
+    // (#325: its straight bars read as sticks): a gold diamond takes
+    // its place (the play triangle glyph was removed 2026-12-11 —
+    // prime crash suspect, see the file header).
+    private enum ParticleKind { Circle, Paper, Diamond, Ribbon, Dot }
 
-    // One particle: one SpriteVisual per piece (the play triangle is
-    // a FontIcon's element visual), each cut to its shape by a clip.
-    // It rides the flight path (with the sway baked in as the lateral
-    // offset at the sampled keyframes) and fades, and tumbles or rocks
-    // in place, so the motion stays floaty without a second visual.
+    // One particle: one SpriteVisual per piece, each cut to its shape
+    // by a clip. It rides the flight path (with the sway baked in as
+    // the lateral offset at the sampled keyframes) and fades, and
+    // tumbles or rocks in place, so the motion stays floaty without a
+    // second visual.
     // Ribbons twist around their long axis (Y rotation) instead of
     // tumbling in-plane — a capsule tumbling in-plane reads as a
     // straight stick.
     private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
-        (byte R, byte G, byte B)[] palette, double width, double height,
-        Panel? hostPanel, List<FontIcon> glyphs)
+        (byte R, byte G, byte B)[] palette, double width, double height)
     {
         var (kind, color, size, duration, delay, sway, spin, rock, swayWaves) =
-            RollParticle(random, style, palette, hostPanel is not null);
-        var parts = kind == ParticleKind.Play
-            ? CreatePlayGlyph(hostPanel!, glyphs, color, size)
-            : CreateClipped(compositor, random, kind, color, size);
+            RollParticle(random, style, palette);
+        var parts = CreateClipped(compositor, random, kind, color, size);
 
         var (start, keys) = style switch
         {
@@ -297,35 +315,30 @@ public static class CelebrationConfetti
     private static (ParticleKind Kind, (byte R, byte G, byte B) Color, float Size,
         TimeSpan Duration, TimeSpan Delay, float Sway, float Spin, float Rock, int SwayWaves)
         RollParticle(Random random, CelebrationStyle style,
-            (byte R, byte G, byte B)[] palette, bool canPlay)
+            (byte R, byte G, byte B)[] palette)
     {
         var roll = random.NextDouble();
+        // The play-triangle share rolls into Diamond now (the glyph
+        // was removed 2026-12-11 — prime crash suspect): diamonds
+        // carry the old play share, so the shape mix stays varied.
         var kind = style switch
         {
-            CelebrationStyle.Fountain => roll < 0.20 ? ParticleKind.Diamond
-                : roll < 0.35 ? ParticleKind.Play
+            CelebrationStyle.Fountain => roll < 0.35 ? ParticleKind.Diamond
                 : roll < 0.60 ? ParticleKind.Ribbon
                 : roll < 0.80 ? ParticleKind.Circle : ParticleKind.Paper,
-            CelebrationStyle.FallingPetals => roll < 0.15 ? ParticleKind.Diamond
-                : roll < 0.25 ? ParticleKind.Play
+            CelebrationStyle.FallingPetals => roll < 0.25 ? ParticleKind.Diamond
                 : roll < 0.50 ? ParticleKind.Ribbon
                 : roll < 0.65 ? ParticleKind.Circle
                 : roll < 0.80 ? ParticleKind.Dot : ParticleKind.Paper,
-            _ => roll < 0.15 ? ParticleKind.Diamond
-                : roll < 0.30 ? ParticleKind.Play
+            _ => roll < 0.30 ? ParticleKind.Diamond
                 : roll < 0.40 ? ParticleKind.Ribbon
                 : roll < 0.70 ? ParticleKind.Dot
                 : roll < 0.85 ? ParticleKind.Circle : ParticleKind.Paper,
         };
-        // No panel to hang the glyph on (never happens with the
-        // current call sites, all Grids) — fall back to diamond.
-        if (kind == ParticleKind.Play && !canPlay)
-            kind = ParticleKind.Diamond;
         var color = kind == ParticleKind.Diamond ? Gold : palette[random.Next(palette.Length)];
         var size = kind switch
         {
             ParticleKind.Diamond => (float)(9 + random.NextDouble() * 6),
-            ParticleKind.Play => (float)(12 + random.NextDouble() * 6),
             ParticleKind.Ribbon => (float)(24 + random.NextDouble() * 24),
             ParticleKind.Dot => (float)(2.5 + random.NextDouble() * 3),
             ParticleKind.Circle => (float)(5 + random.NextDouble() * 9),
@@ -449,43 +462,6 @@ public static class CelebrationConfetti
                 paper.Clip = compositor.CreateGeometricClip(rounded);
                 return [(paper, Vector3.Zero)];
         }
-    }
-
-    // Play triangle as a XAML glyph, not a drawn shape: a true filled
-    // triangle needs CompositionPath, whose only constructor takes
-    // IGeometrySource2D — implemented only by Win2D CanvasGeometry, a
-    // new package. The Segoe MDL2 Assets Play glyph (E768, Microsoft
-    // Learn, already used as FontIcon in this repo) is a filled
-    // right-pointing triangle, so the particle is a FontIcon hung on
-    // the host panel; its element visual rides the same Composition
-    // animations as the SpriteVisuals. The icon sits top-left of the
-    // host (Left/Top, sized to content) and the Offset animation
-    // positions it, exactly like a SpriteVisual's Offset.
-    private static IReadOnlyList<(Visual Visual, Vector3 Offset)> CreatePlayGlyph(
-        Panel hostPanel, List<FontIcon> glyphs,
-        (byte R, byte G, byte B) color, float size)
-    {
-        var icon = new FontIcon
-        {
-            Glyph = "\uE768",
-            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets"),
-            FontSize = size,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B)),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
-        hostPanel.Children.Add(icon);
-        glyphs.Add(icon);
-        icon.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var measured = icon.DesiredSize;
-        var visual = ElementCompositionPreview.GetElementVisual(icon);
-        var half = measured.Width > 0 && measured.Height > 0
-            ? new Vector3((float)measured.Width / 2, (float)measured.Height / 2, 0)
-            : new Vector3(size / 2, size / 2, 0);
-        visual.CenterPoint = half;
-        visual.RotationAxis = new Vector3(0, 0, 1);
-        return [(visual, Vector3.Zero)];
     }
 
     // Plain colored SpriteVisual, centered for an in-place tumble.
