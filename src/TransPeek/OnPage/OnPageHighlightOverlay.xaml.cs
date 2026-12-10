@@ -51,6 +51,9 @@ public sealed partial class OnPageHighlightOverlay : Window
     private (double Left, double Top, double Right, double Bottom)? _wordRectDips;
     private (double Left, double Top, double Right, double Bottom)? _clusterRectDips;
     private (double Left, double Top, double Right, double Bottom)? _lineRectDips;
+    // The blur region's rects (bước 5): the shown fills' rects, not
+    // the sentence strips — the two differ when a fill is off.
+    private List<(double Left, double Top, double Right, double Bottom)> _blurRects = [];
 
     // The DPI scale of this window (physical px per DIP) — the
     // session needs it to size the vertical bar in points (step 3).
@@ -58,6 +61,10 @@ public sealed partial class OnPageHighlightOverlay : Window
 
     // The underline's height in DIPs: 2.5pt, at 96 DPI (spec §2).
     private const double UnderlineHeightDips = 2.5 * 4.0 / 3.0;
+
+    // The fill layers' fixed opacity: 0.30 (spec §2). The line +
+    // underline are solid (0xFF, passed directly).
+    private const byte FillAlpha = 0x4D;
 
     public OnPageHighlightOverlay()
     {
@@ -166,6 +173,7 @@ public sealed partial class OnPageHighlightOverlay : Window
         _windowBounds = windowBounds;
         _scale = scale;
         _sentenceStrips = [];
+        _blurRects = [];
         _wordRectDips = null;
         _clusterRectDips = null;
         _lineRectDips = lineRect.IsEmpty ? null : ToDips(lineRect, windowBounds, scale);
@@ -177,15 +185,16 @@ public sealed partial class OnPageHighlightOverlay : Window
     // Move the highlight to the current sentence + word + cluster
     // (bước 2/3, driven by the session's WPM timer): the frame
     // arrives in physical pixels and is converted to DIPs here. The
-    // blur region covers the current sentence's strips only (step 1:
-    // never the block fill or the line — blurring under those would
-    // veil the whole paragraph again). An empty list means no blur
-    // anywhere. Re-applied only when the strips actually changed —
-    // the word moves every tick and re-applying the blur each time
-    // would be a wasted DWM call per word. An empty sentence list
-    // clears the sentence/word fill (the sentence has no probe
-    // frames — e.g. past the 60-word probe cap); the block fill +
-    // line still show.
+    // blur region covers only the fills that are actually shown
+    // (bước 5: the glass stays under the highlight, never under a
+    // hidden layer — and never under the block fill or the line,
+    // step 1: blurring under those would veil the whole paragraph
+    // again). An empty list means no blur anywhere. Re-applied only
+    // when the blur rects actually changed — the word moves every
+    // tick and re-applying the blur each time would be a wasted DWM
+    // call per word. An empty sentence list clears the sentence/word
+    // fill (the sentence has no probe frames — e.g. past the 60-word
+    // probe cap); the block fill + line still show.
     public void UpdateHighlight(HighlightFrame frame)
     {
         var dips = new List<(double Left, double Top, double Right, double Bottom)>();
@@ -195,15 +204,23 @@ public sealed partial class OnPageHighlightOverlay : Window
                 continue;
             dips.Add(ToDips(rect, _windowBounds, _scale));
         }
-        var strips = MergeLineStrips(dips);
+        _sentenceStrips = MergeLineStrips(dips);
         _wordRectDips = frame.WordRect.IsEmpty ? null : ToDips(frame.WordRect, _windowBounds, _scale);
         _clusterRectDips = frame.ClusterRect.IsEmpty ? null : ToDips(frame.ClusterRect, _windowBounds, _scale);
         _lineRectDips = frame.LineRect.IsEmpty ? null : ToDips(frame.LineRect, _windowBounds, _scale);
-        if (!strips.SequenceEqual(_sentenceStrips))
+        var blurRects = new List<(double Left, double Top, double Right, double Bottom)>();
+        if (OnPageHighlightStyle.SentenceShown)
+            blurRects.AddRange(_sentenceStrips);
+        if (OnPageHighlightStyle.WordShown && _wordRectDips.HasValue)
+            blurRects.Add(_wordRectDips.Value);
+        if (OnPageHighlightStyle.ParagraphShown && _clusterRectDips.HasValue)
+            blurRects.Add(_clusterRectDips.Value);
+        var blurChanged = !blurRects.SequenceEqual(_blurRects);
+        if (blurChanged)
         {
-            _sentenceStrips = strips;
-            var blurRegionOk = TransparentWindow.SetBlurRegion(this, _sentenceStrips, _scale);
-            OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={_sentenceStrips.Count} ok={blurRegionOk}");
+            _blurRects = blurRects;
+            var blurRegionOk = TransparentWindow.SetBlurRegion(this, _blurRects, _scale);
+            OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={_blurRects.Count} ok={blurRegionOk}");
         }
         DrawAll();
     }
@@ -211,38 +228,47 @@ public sealed partial class OnPageHighlightOverlay : Window
     // Draw every layer from the stored geometry + the current
     // sentence/word/cluster/line state, in spec order (block ->
     // cluster -> sentence -> word -> vertical line -> underline).
+    // Each layer draws only when its Show toggle is on (bước 5) and
+    // in its settings color — a change in Settings takes effect on
+    // the next redraw, no restart.
     private void DrawAll()
     {
         FrameCanvas.Children.Clear();
         // Step 1 block fill first (bottom layer): the whole paragraph
         // rect, so the paragraph being read reads as one block behind
         // the sentence fill.
-        if (!_paragraphRect.IsEmpty)
-            AddFill(ToDips(_paragraphRect, _windowBounds, _scale), 0x4D, 0xBF, 0xF2, 0xB3);
+        if (OnPageHighlightStyle.BlockShown && !_paragraphRect.IsEmpty)
+            AddFill(ToDips(_paragraphRect, _windowBounds, _scale), OnPageHighlightStyle.BlockColor, FillAlpha);
         // Bước 3 cluster fill: the group of sentences around the
         // current one. Only set when the paragraph holds more than one
         // cluster (a single cluster is the whole block, already covered).
-        if (_clusterRectDips.HasValue)
-            AddFill(_clusterRectDips.Value, 0x4D, 0xFF, 0xC2, 0xD1);
+        if (OnPageHighlightStyle.ParagraphShown && _clusterRectDips.HasValue)
+            AddFill(_clusterRectDips.Value, OnPageHighlightStyle.ParagraphColor, FillAlpha);
         // Bước 2 sentence fill: the current sentence's merged strips.
-        foreach (var strip in _sentenceStrips)
-            AddFill(strip, 0x4D, 0xAB, 0xB3, 0xFE);
-        // The current word on top of its sentence, with the spike's
-        // stronger alpha (0x73) — step 5 unifies every fill to 0.30
-        // (spec §2).
-        if (_wordRectDips.HasValue)
-            AddFill(_wordRectDips.Value, 0x73, 0x56, 0x66, 0xF0);
+        if (OnPageHighlightStyle.SentenceShown)
+            foreach (var strip in _sentenceStrips)
+                AddFill(strip, OnPageHighlightStyle.SentenceColor, FillAlpha);
+        // The current word on top of its sentence (spec §2: the word
+        // fill is 0.30 like the other fills — the 0x73 alpha from the
+        // spike's anchor is gone with the anchor).
+        if (OnPageHighlightStyle.WordShown && _wordRectDips.HasValue)
+            AddFill(_wordRectDips.Value, OnPageHighlightStyle.WordColor, FillAlpha);
         // The vertical line (step 1, now following the Line-follows
         // unit in step 3): the thin solid bar in the gutter left of
         // the paragraph, spanning the followed unit's height.
-        if (_lineRectDips.HasValue)
-            AddFill(_lineRectDips.Value, 0xFF, 0x8C, 0xBF, 0xFF);
+        if (OnPageHighlightStyle.LineShown && _lineRectDips.HasValue)
+            AddFill(_lineRectDips.Value, OnPageHighlightStyle.LineColor, 0xFF);
         // Bước 3 underline last (top layer): a 2.5pt solid bar under
-        // each sentence strip and under the word.
-        foreach (var strip in _sentenceStrips)
-            AddFill(UnderlineRect(strip), 0xFF, 0x56, 0x66, 0xF0);
-        if (_wordRectDips.HasValue)
-            AddFill(UnderlineRect(_wordRectDips.Value), 0xFF, 0x56, 0x66, 0xF0);
+        // each sentence strip and under the word. It shows even when
+        // the fills are off (spec §2) — the strips exist whether or
+        // not their fill is drawn.
+        if (OnPageHighlightStyle.UnderlineShown)
+        {
+            foreach (var strip in _sentenceStrips)
+                AddFill(UnderlineRect(strip), OnPageHighlightStyle.UnderlineColor, 0xFF);
+            if (_wordRectDips.HasValue)
+                AddFill(UnderlineRect(_wordRectDips.Value), OnPageHighlightStyle.UnderlineColor, 0xFF);
+        }
     }
 
     // A 2.5pt solid bar directly under a strip/word rect: the
@@ -265,6 +291,12 @@ public sealed partial class OnPageHighlightOverlay : Window
         Canvas.SetTop(border, rect.Top);
         FrameCanvas.Children.Add(border);
     }
+
+    // One filled rectangle in a settings color + an alpha (bước 5):
+    // the color comes from OnPageHighlightStyle, the alpha is the
+    // layer's fixed opacity (fills 0.30, line/underline solid).
+    private void AddFill((double Left, double Top, double Right, double Bottom) rect, Color color, byte alpha)
+        => AddFill(rect, alpha, color.R, color.G, color.B);
 
     // A physical-pixel rect to DIPs, relative to the window origin
     // (same conversion as the word frames above).

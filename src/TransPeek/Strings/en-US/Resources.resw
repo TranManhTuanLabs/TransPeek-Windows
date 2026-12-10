@@ -616,4 +616,91 @@
   <data name="Settings.Tts.SystemDefaultVoice" xml:space="preserve">
     <value>System default</value>
   </data>
+  <data name="Settings.Tts.HighlightColors.Text" xml:space="preserve">
+    <value>Highlight colors</value>
+  </data>
+  <data name="Settings.Tts.HighlightColorsNote.Text" xml:space="preserve">
+    <value>Colors for the highlight shown over the text being read in other apps. Changes apply at once — no restart.</value>
+  </data>
+  <data name="Settings.Tts.HighlightUnderlineName" xml:space="preserve">
+    <value>Underline</value>
+  </data>
+  <data name="Settings.Tts.HighlightUnderlineDescription" xml:space="preserve">
+    <value>A solid 2.5 pt line under the word and sentence being read.</value>
+  </data>
+  <data name="Settings.Tts.HighlightUnderlineInfo" xml:space="preserve">
+    <value>A thin line under the word and sentence being read, in the underline color. It shows even when the fills are off, so you can use it instead of the fills. No rectangle, so no hard edge.</value>
+  </data>
+  <data name="Settings.Tts.HighlightLineName" xml:space="preserve">
+    <value>Vertical line</value>
+  </data>
+  <data name="Settings.Tts.HighlightLineDescription" xml:space="preserve">
+    <value>A solid 1.75 pt bar left of the block, as tall as the unit it follows.</value>
+  </data>
+  <data name="Settings.Tts.HighlightLineInfo" xml:space="preserve">
+    <value>A thin vertical bar left of the block, as tall as the unit it follows (see 'Line follows': sentence / paragraph / block). It helps the eye find the unit being read at a glance.</value>
+  </data>
+  <data name="Settings.Tts.HighlightLineHowItWorks" xml:space="preserve">
+    <value>The 'Line follows' picker chooses Sentence, Paragraph or Block (default Sentence). Fallback: chosen unit → sentence → cluster, never block. No frame means no bar. The bar still follows its unit even when that unit's fill is off.</value>
+  </data>
+  <data name="Settings.Tts.HighlightWordName" xml:space="preserve">
+    <value>Word</value>
+  </data>
+  <data name="Settings.Tts.HighlightWordDescription" xml:space="preserve">
+    <value>The background of the word being spoken.</value>
+  </data>
+  <data name="Settings.Tts.HighlightWordInfo" xml:space="preserve">
+    <value>Highlights the word being spoken. It needs the app to provide the word's position (TextPattern.GetBoundingRectangles); if the app does not provide it, the word highlight is skipped.</value>
+  </data>
+  <data name="Settings.Tts.HighlightSentenceName" xml:space="preserve">
+    <value>Sentence</value>
+  </data>
+  <data name="Settings.Tts.HighlightSentenceDescription" xml:space="preserve">
+    <value>The background of the sentence being read.</value>
+  </data>
+  <data name="Settings.Tts.HighlightSentenceInfo" xml:space="preserve">
+    <value>Highlights the sentence containing the word being spoken. It needs the app to provide the sentence's position; if the app does not provide it, the sentence highlight is skipped.</value>
+  </data>
+  <data name="Settings.Tts.HighlightParagraphName" xml:space="preserve">
+    <value>Paragraph</value>
+  </data>
+  <data name="Settings.Tts.HighlightParagraphDescription" xml:space="preserve">
+    <value>The background of the cluster of sentences around the current one.</value>
+  </data>
+  <data name="Settings.Tts.HighlightParagraphInfo" xml:space="preserve">
+    <value>Highlights the paragraph containing the current sentence. A paragraph is detected by a blank line, a single line break, or an indented line. If the block has no paragraph break, the cluster is not shown — the block has its own Show toggle.</value>
+  </data>
+  <data name="Settings.Tts.HighlightParagraphHowItWorks" xml:space="preserve">
+    <value>A cluster is the group of sentences around the current one: split by a blank line, a single line break, or an indented next sentence (a tab or 2+ spaces at its start; 1 space does not count). A block with no paragraph break has no cluster fill — use the block's Show toggle to fill the whole block.</value>
+  </data>
+  <data name="Settings.Tts.HighlightBlockName" xml:space="preserve">
+    <value>Block</value>
+  </data>
+  <data name="Settings.Tts.HighlightBlockDescription" xml:space="preserve">
+    <value>The background of the whole text block being read.</value>
+  </data>
+  <data name="Settings.Tts.HighlightBlockInfo" xml:space="preserve">
+    <value>Highlights the whole text block being read. It is always available when a block is detected.</value>
+  </data>
+  <data name="Settings.Tts.HighlightHowItWorks" xml:space="preserve">
+    <value>How it works</value>
+  </data>
+  <data name="Settings.Tts.HighlightReset" xml:space="preserve">
+    <value>Reset</value>
+  </data>
+  <data name="Settings.Tts.HighlightResetAll" xml:space="preserve">
+    <value>Reset all to default</value>
+  </data>
+  <data name="Settings.Tts.HighlightShow" xml:space="preserve">
+    <value>Show</value>
+  </data>
+  <data name="Settings.Tts.HighlightHide" xml:space="preserve">
+    <value>Hide</value>
+  </data>
+  <data name="Settings.Tts.HighlightLineFollows" xml:space="preserve">
+    <value>Line follows</value>
+  </data>
+  <data name="Settings.Tts.HighlightHideWhileScrolling" xml:space="preserve">
+    <value>Hide highlights while scrolling</value>
+  </data>
 </root>

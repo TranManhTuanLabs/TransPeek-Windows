@@ -7,7 +7,10 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using TransPeek.Core.Settings;
+using TransPeek.OnPage;
 using TransPeek.Services;
 using Windows.Media.SpeechSynthesis;
 using Windows.System;
@@ -39,6 +42,7 @@ public sealed partial class TtsPage : Page
         PopulateVoices(EnglishVoiceCombo, "en", s.EnglishVoiceId);
         PopulateVoices(VietnameseVoiceCombo, "vi", s.VietnameseVoiceId);
         TestLanguageCombo.SelectedIndex = 0;
+        BuildHighlightColors();
         _loading = false;
     }
 
@@ -262,5 +266,393 @@ public sealed partial class TtsPage : Page
         }
         if (combo.Items.Count > 0)
             combo.SelectedIndex = 0;
+    }
+
+    // --- Highlight colors (on-page overlay, bước 5; spec
+    // HIGHLIGHT_COLORS_UX_SPEC §1) ---
+
+    // One layer's row, in spec order (Underline, Line, Word,
+    // Sentence, Paragraph, Block). GetHex/SetHex + GetShown/SetShown
+    // read/write App.Settings directly; DefaultHex is the spec
+    // default (Block + Line shown default ON — step 1 ships them on,
+    // see AppSettings). HowItWorksKey is only set for Line +
+    // Paragraph (their popovers have a "How it works" section).
+    private sealed record HighlightLayer(
+        string Key,
+        string DefaultHex,
+        bool DefaultShown,
+        Func<string> GetHex,
+        Action<string> SetHex,
+        Func<bool> GetShown,
+        Action<bool> SetShown,
+        string? HowItWorksKey);
+
+    private static readonly HighlightLayer[] HighlightLayers =
+    [
+        new("Underline", "#5666F0", true,
+            () => App.Settings.HighlightUnderlineHex, v => App.Settings.HighlightUnderlineHex = v,
+            () => App.Settings.HighlightUnderlineShown, v => App.Settings.HighlightUnderlineShown = v,
+            null),
+        new("Line", "#8CBFFF", true,
+            () => App.Settings.HighlightLineHex, v => App.Settings.HighlightLineHex = v,
+            () => App.Settings.HighlightLineShown, v => App.Settings.HighlightLineShown = v,
+            "Settings.Tts.HighlightLineHowItWorks"),
+        new("Word", "#5666F0", true,
+            () => App.Settings.HighlightWordHex, v => App.Settings.HighlightWordHex = v,
+            () => App.Settings.HighlightWordShown, v => App.Settings.HighlightWordShown = v,
+            null),
+        new("Sentence", "#ABB3FE", false,
+            () => App.Settings.HighlightSentenceHex, v => App.Settings.HighlightSentenceHex = v,
+            () => App.Settings.HighlightSentenceShown, v => App.Settings.HighlightSentenceShown = v,
+            null),
+        new("Paragraph", "#FFC2D1", false,
+            () => App.Settings.HighlightParagraphHex, v => App.Settings.HighlightParagraphHex = v,
+            () => App.Settings.HighlightParagraphShown, v => App.Settings.HighlightParagraphShown = v,
+            "Settings.Tts.HighlightParagraphHowItWorks"),
+        new("Block", "#BFF2B3", true,
+            () => App.Settings.HighlightBlockHex, v => App.Settings.HighlightBlockHex = v,
+            () => App.Settings.HighlightBlockShown, v => App.Settings.HighlightBlockShown = v,
+            null),
+    ];
+
+    // The live controls of one built row (for RefreshHighlightRow —
+    // the row is updated in place, never rebuilt, so an open color
+    // picker flyout is not destroyed by a color change).
+    private sealed class HighlightRowControls
+    {
+        public required HighlightLayer Layer { get; init; }
+        public required Windows.UI.Color DefaultColor { get; init; }
+        public required TextBlock HexLabel { get; init; }
+        public required Border WellBorder { get; init; }
+        public required ToggleSwitch ShownToggle { get; init; }
+        public required List<(Ellipse Ellipse, string Hex)> Swatches { get; init; }
+    }
+
+    private readonly List<HighlightRowControls> _highlightRows = [];
+    private ComboBox? _lineFollowsCombo;
+
+    // Build the 6 layer rows + the Line-follows picker + Reset all +
+    // the Hide-while-scrolling toggle into HighlightColorsPanel.
+    // Runs on every navigation (the panel is cleared first, so a
+    // second visit does not duplicate the rows).
+    private void BuildHighlightColors()
+    {
+        HighlightColorsPanel.Children.Clear();
+        _highlightRows.Clear();
+        _lineFollowsCombo = null;
+        foreach (var layer in HighlightLayers)
+            HighlightColorsPanel.Children.Add(BuildHighlightRow(layer));
+        var resetAllButton = new Button
+        {
+            Content = AppStrings.Get("Settings.Tts.HighlightResetAll", "Reset all to default"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        resetAllButton.Click += (_, _) => ResetAllHighlightColors();
+        HighlightColorsPanel.Children.Add(resetAllButton);
+        var hideToggle = new ToggleSwitch
+        {
+            Header = AppStrings.Get("Settings.Tts.HighlightHideWhileScrolling", "Hide highlights while scrolling"),
+            OnContent = "On",
+            OffContent = "Off",
+            IsOn = App.Settings.HighlightHideWhileScrolling,
+        };
+        hideToggle.Toggled += (_, _) =>
+        {
+            App.Settings.HighlightHideWhileScrolling = hideToggle.IsOn;
+            Save();
+        };
+        HighlightColorsPanel.Children.Add(hideToggle);
+    }
+
+    // One layer's row: name + description, info ("i") popover, hex
+    // (display only), Show/Hide toggle, color well (a button whose
+    // flyout holds the native ColorPicker), Reset — with 6 preset
+    // swatches below it (spec §1). The Vertical line row also gets
+    // the "Line follows" picker below its swatches.
+    private StackPanel BuildHighlightRow(HighlightLayer layer)
+    {
+        // The holder is assigned at the end of this method; the
+        // handlers below only run on user clicks, by which time it
+        // is set (no Tag round-trip needed).
+        HighlightRowControls? holder = null;
+        var row = new StackPanel { Spacing = 4 };
+        var nameBlock = new StackPanel();
+        nameBlock.Children.Add(new TextBlock
+        {
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Name", layer.Key),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+        nameBlock.Children.Add(new TextBlock
+        {
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", ""),
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80)),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        controls.Children.Add(BuildInfoButton(layer));
+        var hexLabel = new TextBlock
+        {
+            FontFamily = new FontFamily("Consolas"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        controls.Children.Add(hexLabel);
+        var shownToggle = new ToggleSwitch
+        {
+            OnContent = AppStrings.Get("Settings.Tts.HighlightShow", "Show"),
+            OffContent = AppStrings.Get("Settings.Tts.HighlightHide", "Hide"),
+            IsOn = layer.GetShown(),
+        };
+        shownToggle.Toggled += (_, _) =>
+        {
+            layer.SetShown(shownToggle.IsOn);
+            Save();
+        };
+        controls.Children.Add(shownToggle);
+        var wellBorder = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(4),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80)),
+            BorderThickness = new Thickness(1),
+        };
+        var wellButton = new Button
+        {
+            Content = wellBorder,
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+        };
+        wellButton.Flyout = BuildColorPickerFlyout(layer, () => holder);
+        controls.Children.Add(wellButton);
+        var resetButton = new Button
+        {
+            Content = AppStrings.Get("Settings.Tts.HighlightReset", "Reset"),
+        };
+        resetButton.Click += (_, _) =>
+        {
+            // Per-row Reset restores the color only (spec §1) — the
+            // shown flag is the user's own toggle, not reset here.
+            layer.SetHex(layer.DefaultHex);
+            Save();
+            RefreshHighlightRow(holder);
+        };
+        controls.Children.Add(resetButton);
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(nameBlock, 0);
+        Grid.SetColumn(controls, 1);
+        grid.Children.Add(nameBlock);
+        grid.Children.Add(controls);
+        row.Children.Add(grid);
+        var swatches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var swatchControls = new List<(Ellipse Ellipse, string Hex)>();
+        foreach (var presetHex in OnPageHighlightStyle.PresetHexes)
+        {
+            var ellipse = new Ellipse
+            {
+                Width = 20,
+                Height = 20,
+                Fill = new SolidColorBrush(OnPageHighlightStyle.ColorOf(presetHex, 0, 0, 0)),
+            };
+            var swatch = new Button
+            {
+                Content = ellipse,
+                Padding = new Thickness(0),
+                MinWidth = 0,
+                MinHeight = 0,
+            };
+            swatch.Click += (_, _) =>
+            {
+                layer.SetHex(presetHex);
+                Save();
+                RefreshHighlightRow(holder);
+            };
+            swatches.Children.Add(swatch);
+            swatchControls.Add((ellipse, presetHex));
+        }
+        row.Children.Add(swatches);
+        if (layer.Key == "Line")
+            row.Children.Add(BuildLineFollowsRow());
+        var holderBuilt = new HighlightRowControls
+        {
+            Layer = layer,
+            // The layer's default color (a bad stored hex falls back
+            // to it, same as the overlay — never black).
+            DefaultColor = OnPageHighlightStyle.ColorOf(layer.DefaultHex, 0, 0, 0),
+            HexLabel = hexLabel,
+            WellBorder = wellBorder,
+            ShownToggle = shownToggle,
+            Swatches = swatchControls,
+        };
+        holder = holderBuilt;
+        _highlightRows.Add(holderBuilt);
+        RefreshHighlightRow(holderBuilt);
+        return row;
+    }
+
+    // The info ("i") button + its popover: the layer's explanation
+    // (the spec's English wording, verbatim) and, for Vertical line
+    // + Paragraph, a "How it works" section (spec §2).
+    private Button BuildInfoButton(HighlightLayer layer)
+    {
+        var content = new StackPanel { MaxWidth = 320, Spacing = 4 };
+        content.Children.Add(new TextBlock
+        {
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Info", ""),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (layer.HowItWorksKey is not null)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = AppStrings.Get("Settings.Tts.HighlightHowItWorks", "How it works"),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Margin = new Thickness(0, 8, 0, 0),
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = AppStrings.Get(layer.HowItWorksKey, ""),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        return new Button
+        {
+            Content = "i",
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Flyout = new Flyout { Content = content },
+        };
+    }
+
+    // The color well's flyout: the native ColorPicker, no opacity
+    // (spec §3) and no hex typing (spec §1 — swatches + picker only).
+    // Picking updates the setting + the row live; the save happens
+    // once when the flyout closes (a drag would otherwise write
+    // settings.json on every step).
+    private Flyout BuildColorPickerFlyout(HighlightLayer layer, Func<HighlightRowControls?> getHolder)
+    {
+        var defaultColor = OnPageHighlightStyle.ColorOf(layer.DefaultHex, 0, 0, 0);
+        var picker = new ColorPicker
+        {
+            Color = OnPageHighlightStyle.ColorOf(layer.GetHex(), defaultColor.R, defaultColor.G, defaultColor.B),
+            IsAlphaEnabled = false,
+            IsHexInputVisible = false,
+            IsColorChannelTextInputVisible = false,
+            IsAlphaTextInputVisible = false,
+            IsColorSliderVisible = true,
+            ColorSpectrumShape = ColorSpectrumShape.Box,
+        };
+        picker.ColorChanged += (_, args) =>
+        {
+            layer.SetHex(OnPageHighlightStyle.HexOf(args.NewColor));
+            RefreshHighlightRow(getHolder());
+        };
+        var flyout = new Flyout { Content = picker };
+        flyout.Closed += (_, _) => Save();
+        return flyout;
+    }
+
+    // The "Line follows" picker below the Vertical line row (spec
+    // §4): Sentence / Paragraph / Block, default Sentence.
+    private StackPanel BuildLineFollowsRow()
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.Add(new TextBlock
+        {
+            Text = AppStrings.Get("Settings.Tts.HighlightLineFollows", "Line follows"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var combo = new ComboBox();
+        foreach (var unit in new[] { "Sentence", "Paragraph", "Block" })
+            combo.Items.Add(new ComboBoxItem
+            {
+                Content = AppStrings.Get($"Settings.Tts.Highlight{unit}Name", unit),
+                Tag = unit,
+            });
+        SelectComboByTag(combo, OnPageHighlightStyle.LineFollows);
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is ComboBoxItem item && item.Tag is string unit)
+            {
+                App.Settings.HighlightLineFollows = unit;
+                Save();
+            }
+        };
+        _lineFollowsCombo = combo;
+        panel.Children.Add(combo);
+        return panel;
+    }
+
+    // Refresh one row's live controls from the settings: the hex
+    // label, the well's color, and the preset rings (the current
+    // color's swatch — if any — gets the bold ring).
+    private void RefreshHighlightRow(HighlightRowControls? holder)
+    {
+        if (holder is null)
+            return;
+        var layer = holder.Layer;
+        var fallback = holder.DefaultColor;
+        var color = OnPageHighlightStyle.ColorOf(layer.GetHex(), fallback.R, fallback.G, fallback.B);
+        holder.HexLabel.Text = OnPageHighlightStyle.HexOf(color);
+        holder.WellBorder.Background = new SolidColorBrush(color);
+        var currentHex = OnPageHighlightStyle.HexOf(color);
+        foreach (var (ellipse, hex) in holder.Swatches)
+        {
+            var active = string.Equals(hex, currentHex, StringComparison.OrdinalIgnoreCase);
+            ellipse.Stroke = active
+                ? ActiveRingBrush()
+                : new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80));
+            ellipse.StrokeThickness = active ? 2.5 : 1;
+        }
+    }
+
+    // The ring around the active preset swatch: the theme's primary
+    // text color (visible on light + dark), falling back to gray.
+    private static SolidColorBrush ActiveRingBrush()
+    {
+        if (Application.Current.Resources.TryGetValue("TextFillColorPrimaryBrush", out var brush) && brush is SolidColorBrush solid)
+            return solid;
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80));
+    }
+
+    // "Reset all to default" (spec §1): the 6 colors + the 6 Show/
+    // Hide toggles + Line follows back to default. The Hide-while-
+    // scrolling toggle is a behavior option, not a layer default —
+    // it is NOT reset here.
+    private void ResetAllHighlightColors()
+    {
+        foreach (var layer in HighlightLayers)
+        {
+            layer.SetHex(layer.DefaultHex);
+            layer.SetShown(layer.DefaultShown);
+        }
+        App.Settings.HighlightLineFollows = "Sentence";
+        Save();
+        // Programmatic re-selects fire Toggled/SelectionChanged —
+        // hold _loading so they do not save (and toast) again each
+        // (the OnRefreshVoices pattern).
+        _loading = true;
+        try
+        {
+            foreach (var holder in _highlightRows)
+            {
+                holder.ShownToggle.IsOn = holder.Layer.GetShown();
+                RefreshHighlightRow(holder);
+            }
+            if (_lineFollowsCombo is not null)
+                SelectComboByTag(_lineFollowsCombo, "Sentence");
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 }

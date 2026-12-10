@@ -257,6 +257,35 @@ public sealed class AppSettings
     public double RsvpWindowWidth { get; set; } = 0;
     public double RsvpWindowHeight { get; set; } = 0;
 
+    // --- Highlight colors (on-page overlay, steps 1-5; spec
+    // HIGHLIGHT_COLORS_UX_SPEC §2-§3) ---
+    // Layer colors as #RRGGBB strings (opacity is fixed per layer:
+    // fills 0.30, underline + vertical line solid — never stored, so
+    // no opacity setting exists). A bad hex (only possible by editing
+    // settings.json by hand) falls back to the layer's default when
+    // read. Shown flags default per spec, EXCEPT Block + Line: step 1
+    // already ships them ON (the block fill + vertical line are the
+    // step-1 drawing), so their defaults stay ON here — the spec
+    // says OFF, see TASK_QUEUE (branch feature/onpage-highlight).
+    public string HighlightUnderlineHex { get; set; } = "#5666F0";
+    public string HighlightLineHex { get; set; } = "#8CBFFF";
+    public string HighlightWordHex { get; set; } = "#5666F0";
+    public string HighlightSentenceHex { get; set; } = "#ABB3FE";
+    public string HighlightParagraphHex { get; set; } = "#FFC2D1";
+    public string HighlightBlockHex { get; set; } = "#BFF2B3";
+    public bool HighlightUnderlineShown { get; set; } = true;
+    public bool HighlightLineShown { get; set; } = true;
+    public bool HighlightWordShown { get; set; } = true;
+    public bool HighlightSentenceShown { get; set; } = false;
+    public bool HighlightParagraphShown { get; set; } = false;
+    public bool HighlightBlockShown { get; set; } = true;
+    /// <summary>Which unit the vertical bar follows: "Sentence"
+    /// (default), "Paragraph" (its cluster) or "Block".</summary>
+    public string HighlightLineFollows { get; set; } = "Sentence";
+    /// <summary>Hide the overlay while the paragraph moves (scroll /
+    /// window move), re-show when it stands still (default ON).</summary>
+    public bool HighlightHideWhileScrolling { get; set; } = true;
+
     // --- Focus & Rest (feature/focus-timer-decor, mac parity) ---
     /// <summary>Pomodoro work length in minutes (5-60, default 25).
     /// Picker in the Focus &amp; Rest card on panel left.</summary>

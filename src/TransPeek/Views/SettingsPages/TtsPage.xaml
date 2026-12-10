@@ -85,6 +85,15 @@
                 <Button x:Name="PlayTestButton" x:Uid="Settings.Tts.PlayTest" Content="Play Test" Click="OnPlayTest" />
                 <Button x:Name="StopTestButton" x:Uid="Settings.Tts.StopTest" Content="Stop" Click="OnStopTest" />
             </StackPanel>
+
+            <!-- Highlight colors (on-page overlay, steps 1-5): the 6
+                 layers + Line follows + Hide while scrolling. The rows
+                 are built in code-behind (one builder for all 6 rows)
+                 into HighlightColorsPanel below. -->
+            <TextBlock x:Uid="Settings.Tts.HighlightColors" Text="Highlight colors" FontWeight="SemiBold" Margin="0,8,0,0" />
+            <TextBlock x:Uid="Settings.Tts.HighlightColorsNote" Text="Colors for the highlight shown over the text being read in other apps. Changes apply at once — no restart."
+                       FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
+            <StackPanel x:Name="HighlightColorsPanel" Spacing="8" />
         </StackPanel>
     </ScrollViewer>
 </Page>

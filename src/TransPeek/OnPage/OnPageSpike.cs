@@ -323,6 +323,12 @@ public sealed class OnPageSpike
     // to re-show (the re-probe verifies the words before drawing).
     private void PollScrollOnce()
     {
+        // Bước 5: the toggle is off — the overlay stays where it is
+        // while scrolling (the highlight goes stale instead of
+        // hiding); the poll keeps running but does nothing, so
+        // flipping the toggle back on takes effect at once.
+        if (!OnPageHighlightStyle.HideWhileScrolling)
+            return;
         var paraRect = WordFrameProbe.ProbeParagraphRect(_currentPoint);
         if (paraRect is null)
         {

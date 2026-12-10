@@ -39,10 +39,11 @@ public sealed class OnPageHighlightSession
     // Line-follows-Paragraph bar. Computed once per paragraph.
     private IReadOnlyList<TokenRange>? _clusters;
 
-    // Which unit the vertical bar follows — "Sentence" (default),
-    // "Paragraph" (its cluster) or "Block" (step 5 binds it to
-    // Settings; the session only reads it at draw time).
-    public string LineFollows { get; set; } = "Sentence";
+    // Which unit the vertical bar follows (bước 5: read live from
+    // Settings at draw time, so the picker takes effect at once —
+    // "Sentence" / "Paragraph" / "Block", anything else falls back
+    // to Sentence in the style helper).
+    private string LineFollows => OnPageHighlightStyle.LineFollows;
 
     public OnPageHighlightSession(OnPageHighlightOverlay overlay)
     {
