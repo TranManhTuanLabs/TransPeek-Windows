@@ -193,11 +193,15 @@ public static class WordFrameProbe
     private static (List<WordFrame> Words, int Degraded, double MedianHeight, double MedianCharWidth) BuildWords(
         List<(string Text, Rectangle Rect, int Moved)> raw, bool truncated, int maxWords)
     {
-        var medianHeight = Median(raw.Where(w => !w.Rect.IsEmpty).Select(w => (double)w.Rect.Height).ToList());
-        var medianCharWidth = Median(raw.Where(w => !w.Rect.IsEmpty && w.Text.Trim().Length > 0).Select(w => (double)w.Rect.Width / Math.Max(1, w.Text.Trim().Length)).ToList());
+        // Split glued list markers first (this round): the medians
+        // below are computed from the expanded list, so the split
+        // frames count as words, not as one wide degraded token.
+        var expanded = SplitLeadingMarkers(raw);
+        var medianHeight = Median(expanded.Where(w => !w.Rect.IsEmpty).Select(w => (double)w.Rect.Height).ToList());
+        var medianCharWidth = Median(expanded.Where(w => !w.Rect.IsEmpty && w.Text.Trim().Length > 0).Select(w => (double)w.Rect.Width / Math.Max(1, w.Text.Trim().Length)).ToList());
         var words = new List<WordFrame>();
         var degraded = 0;
-        foreach (var (text, rect, moved) in raw)
+        foreach (var (text, rect, moved) in expanded)
         {
             var trimmed = text.Trim();
             var widthPerChar = rect.IsEmpty ? 0 : (double)rect.Width / Math.Max(1, trimmed.Length);
@@ -206,7 +210,7 @@ public static class WordFrameProbe
             // move count is not 1, there is no frame at all, or the frame
             // is absurd for its text (line-tall / line-wide for 1-3 chars).
             var isDegraded = moved != 1 || trimmed.Any(char.IsWhiteSpace) || rect.IsEmpty;
-            if (raw.Count >= 5)
+            if (expanded.Count >= 5)
             {
                 if (rect.Height > 2 * medianHeight)
                     isDegraded = true;
@@ -221,6 +225,59 @@ public static class WordFrameProbe
         if (truncated)
             OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
         return (words, degraded, medianHeight, medianCharWidth);
+    }
+
+    // Split a leading list marker off the first word (this round):
+    // Word returns the bullet glued to the first word ("• Kiểm")
+    // while the spoken text splits them ("•", "Kiểm") — the glued
+    // token holds a space, so it is marked degraded and the session
+    // starts with wordDrawn=False (company log #349: bullet
+    // paragraphs). The rect splits by character share (the marker
+    // part is the marker plus the spaces after it); both parts keep
+    // moved=1 and neither is degraded (no inner whitespace).
+    private static List<(string Text, Rectangle Rect, int Moved)> SplitLeadingMarkers(
+        List<(string Text, Rectangle Rect, int Moved)> raw)
+    {
+        var split = new List<(string Text, Rectangle Rect, int Moved)>(raw.Count + 1);
+        foreach (var (text, rect, moved) in raw)
+        {
+            var trimmed = text.Trim();
+            if (rect.Width >= 2 && TrySplitLeadingMarker(trimmed, out var marker, out var rest))
+            {
+                var markerLen = trimmed.Length - rest.Length;
+                var markerWidth = Math.Clamp(
+                    (int)Math.Round((double)rect.Width * markerLen / trimmed.Length),
+                    1, rect.Width - 1);
+                split.Add((marker, new Rectangle(rect.X, rect.Y, markerWidth, rect.Height), moved));
+                split.Add((rest, new Rectangle(rect.X + markerWidth, rect.Y, rect.Width - markerWidth, rect.Height), moved));
+                continue;
+            }
+            split.Add((text, rect, moved));
+        }
+        return split;
+    }
+
+    // A leading list marker glued to the first word ("• Kiểm"): the
+    // marker char, then whitespace, then more text. No whitespace
+    // (a hyphenated word, "*important*") means no split.
+    private static bool TrySplitLeadingMarker(string trimmed, out string marker, out string rest)
+    {
+        marker = "";
+        rest = "";
+        if (trimmed.Length < 3)
+            return false;
+        var first = trimmed[0];
+        if (first != '•' && first != '‣' && first != '⁃' && first != '·'
+            && first != '–' && first != '—' && first != '-' && first != '*')
+            return false;
+        var i = 1;
+        while (i < trimmed.Length && char.IsWhiteSpace(trimmed[i]))
+            i++;
+        if (i <= 1 || i >= trimmed.Length)
+            return false;
+        marker = trimmed[..1];
+        rest = trimmed[i..];
+        return true;
     }
 
     // Re-read the paragraph rect from a retained anchor range (the
