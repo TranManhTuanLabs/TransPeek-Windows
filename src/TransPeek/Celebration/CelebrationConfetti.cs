@@ -20,11 +20,15 @@
 // axis (Y rotation, 2–3 turns) instead of tumbling in-plane; the star
 // cross is gone — replaced by a gold diamond (square at 45°); petals
 // and embers rock gently instead of spinning like propellers; the
-// flight position is a pure function of time (the easing is applied
-// to time once, then positions are sampled — before, the easing was
-// attached to every sampled keyframe, so each quarter re-ran the
+// flight position is a pure function of time — before, the easing
+// was attached to every sampled keyframe, so each quarter re-ran the
 // whole ease curve and the velocity pulsed — that is what read as a
-// hop/crawl). Each particle is ONE SpriteVisual, a direct child of
+// hop/crawl). Flight is now a closed form evaluated every frame by
+// an ExpressionAnimation (Microsoft Learn: an expression is
+// re-calculated every frame from its references): y(t) is one
+// quadratic per style (parabola up + fall, accelerating fall,
+// decelerating rise) and x(t) is drift + a sine sway — no keyframe
+// sampling at all, so no steps. Each particle is ONE SpriteVisual, a direct child of
 // the top container — the flat structure of #308, which rendered. Verdict from the #322 diagnostic (Manh test: only
 // the rectangles showed): ShapeVisual itself never draws in this host
 // — it attaches and runs its full duration but paints nothing — so
@@ -32,8 +36,8 @@
 // by a CompositionGeometricClip (Compositor.CreateGeometricClip
 // (CompositionGeometry), Visual.Clip — Microsoft Learn): circle/dot
 // = ellipse, paper/diamond = rounded rectangle. Flight + sway ride
-// one Offset animation (the sway is the lateral offset at the sampled
-// keyframes), spin/rock and fade ride the visual itself, exactly like
+// one Offset expression (the sway is the sine term in the
+// expression), spin/rock and fade ride the visual itself, exactly like
 // #308's SpriteVisual. The log line "diag clipped=90 circle=..
 // paper=.. diamond=.. ribbon=.. dot=.." records the shape mix for
 // the next test.
@@ -49,14 +53,6 @@ using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
-
-// One flight key: time, position, and the cubic-bezier easing into
-// that keyframe as control points (evaluated in PositionAtEased —
-// a CompositionEasingFunction cannot be evaluated in code). The
-// types are fully qualified: a using alias is resolved as if the
-// file had no using directives (C# spec), so Vector2/Vector3 here
-// would not resolve through using System.Numerics.
-using FlightKey = (float Time, System.Numerics.Vector3 Position, (System.Numerics.Vector2 C1, System.Numerics.Vector2 C2)? Ease);
 
 namespace TransPeek.Celebration;
 
@@ -159,9 +155,13 @@ public static class CelebrationConfetti
             var bead = 0;
             var glow = 0;
             var longest = TimeSpan.Zero;
+            // Every visual of this burst, and the flight expressions
+            // to start once the batch has ended (below).
+            var allVisuals = new List<Visual>();
+            var pendingFlights = new List<(Visual Visual, ExpressionAnimation Flight)>();
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals, end, material) = CreateParticle(compositor, random, style, palette, width, height);
+                var (kind, visuals, end, material) = CreateParticle(compositor, random, style, palette, width, height, pendingFlights);
                 if (end > longest)
                     longest = end;
                 counts[(int)kind]++;
@@ -172,12 +172,23 @@ public static class CelebrationConfetti
                 else if (material == ParticleMaterial.Glow)
                     glow++;
                 foreach (var visual in visuals)
+                {
                     container.Children.InsertAtTop(visual);
+                    allVisuals.Add(visual);
+                }
             }
             CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]} foil={foil} bead={bead} glow={glow}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
+
+            // Flight expressions run outside the batch: an expression
+            // has an infinite lifetime (Microsoft Learn), so starting
+            // one inside the batch would block Completed forever. The
+            // progress drives already run inside the batch, so the
+            // batch still ends when the longest drive ends.
+            foreach (var (visual, flight) in pendingFlights)
+                visual.StartAnimation("Offset", flight);
 
             // Detach when the burst ends — or earlier if the host goes
             // away (window closed mid-burst). The elapsed time tells
@@ -211,6 +222,12 @@ public static class CelebrationConfetti
                 detached = true;
                 try
                 {
+                    // Expressions never end on their own (Microsoft
+                    // Learn: infinite lifetime until explicitly
+                    // stopped) — stop every flight, or a detached
+                    // burst would keep evaluating forever.
+                    foreach (var visual in allVisuals)
+                        visual.StopAnimation("Offset");
                     // Only clear the child visual if it is still this
                     // burst's container: a newer burst may have attached
                     // its own container since — an old Detach must not
@@ -283,17 +300,20 @@ public static class CelebrationConfetti
     private enum ParticleMaterial { Matte, Foil, Bead, Glow }
 
     // One particle: one SpriteVisual per piece, each cut to its shape
-    // by a clip. It rides the flight path (with the sway baked in as
-    // the lateral offset at the sampled keyframes) and fades, and
-    // tumbles or rocks in place, so the motion stays floaty without a
-    // second visual. Returns the particle's end time (delay + duration)
-    // so Show can arm the fallback detach timer.
+    // by a clip. It rides the flight expression (closed form, exact
+    // every frame) and fades, and tumbles or rocks in place, so the
+    // motion stays floaty without a second visual. Returns the
+    // particle's end time (delay + duration) so Show can arm the
+    // fallback detach timer. The flight expressions are collected for
+    // Show to start after the batch ends (an expression started
+    // inside the batch would block its Completed forever).
     // Ribbons twist around their long axis (Y rotation) instead of
     // tumbling in-plane — a capsule tumbling in-plane reads as a
     // straight stick.
     private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals, TimeSpan End, ParticleMaterial Material) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
-        (byte R, byte G, byte B)[] palette, double width, double height)
+        (byte R, byte G, byte B)[] palette, double width, double height,
+        List<(Visual Visual, ExpressionAnimation Flight)> pendingFlights)
     {
         var (kind, color, size, duration, delay, sway, spin, rock, swayWaves) =
             RollParticle(random, style, palette);
@@ -301,12 +321,25 @@ public static class CelebrationConfetti
         // One piece per particle, so the material is the piece's.
         var material = parts[0].Material;
 
-        var (start, keys) = style switch
-        {
-            CelebrationStyle.Fountain => FountainPath(random, width, height),
-            CelebrationStyle.FallingPetals => FallPath(random, width, height),
-            _ => EmberPath(random, width, height),
-        };
+        var flight = FlightCoefficients(random, style, width, height);
+        // Sway phase is random per particle (Codalas: without it all
+        // particles sway in sync, which reads as an unnatural wave).
+        var swayPhase = (float)(random.NextDouble() * 2 * Math.PI);
+        var swayOmega = swayWaves * MathF.PI;
+        // Progress drive: a linear 0→1 scalar on its own PropertySet
+        // (Microsoft Learn: an ExpressionAnimation is re-evaluated
+        // every frame from its references, so the drive is the clock).
+        // Started here, inside the batch scope, so the batch ends
+        // when the longest drive ends.
+        var progress = compositor.CreatePropertySet();
+        progress.InsertScalar("t", 0f);
+        var drive = compositor.CreateScalarKeyFrameAnimation();
+        drive.Duration = duration;
+        drive.DelayTime = delay;
+        var linear = compositor.CreateLinearEasingFunction();
+        drive.InsertKeyFrame(0f, 0f, linear);
+        drive.InsertKeyFrame(1f, 1f, linear);
+        progress.StartAnimation("t", drive);
         // One start angle for the whole particle: diamonds start at
         // 45° so they read as diamonds, not squares; everything else
         // starts at a random angle.
@@ -321,13 +354,32 @@ public static class CelebrationConfetti
             visual.RotationAxis = kind == ParticleKind.Ribbon
                 ? new Vector3(0, 1, 0)
                 : new Vector3(0, 0, 1);
-            // Flight + sway in one Offset animation, shifted so
-            // the piece starts at its place inside the particle.
-            var flight = FlightWithSway(compositor, keys, sway, offset, swayWaves);
-            flight.Duration = duration;
-            flight.DelayTime = delay;
-            visual.Offset = start + offset;
-            visual.StartAnimation("Offset", flight);
+            // Flight as a closed-form expression of the drive:
+            // x(t) = x0 + drift·t + sway·sin(ωt + φ),
+            // y(t) = y0 + qb·t + qa·t² — evaluated every frame, so
+            // the parabola + sine stay exact (no keyframe steps).
+            // The piece offset shifts the piece to its place inside
+            // the particle.
+            var flightAnimation = compositor.CreateExpressionAnimation(
+                "Vector3(x0 + offX + drift * prog.t + sway * Sin(swayOmega * prog.t + swayPhase), " +
+                "y0 + offY + qb * prog.t + qa * prog.t * prog.t, 0)");
+            flightAnimation.SetReferenceParameter("prog", progress);
+            flightAnimation.SetScalarParameter("x0", flight.X0);
+            flightAnimation.SetScalarParameter("drift", flight.Drift);
+            flightAnimation.SetScalarParameter("sway", sway);
+            flightAnimation.SetScalarParameter("swayOmega", swayOmega);
+            flightAnimation.SetScalarParameter("swayPhase", swayPhase);
+            flightAnimation.SetScalarParameter("y0", flight.Y0);
+            flightAnimation.SetScalarParameter("qb", flight.Qb);
+            flightAnimation.SetScalarParameter("qa", flight.Qa);
+            flightAnimation.SetScalarParameter("offX", offset.X);
+            flightAnimation.SetScalarParameter("offY", offset.Y);
+            // Park the visual at the flight's t=0 position until
+            // the expression starts (right after the batch ends).
+            visual.Offset = new Vector3(
+                flight.X0 + offset.X + sway * MathF.Sin(swayPhase),
+                flight.Y0 + offset.Y, 0);
+            pendingFlights.Add((visual, flightAnimation));
 
             // Hold full opacity, then fade out at the end.
             var fade = compositor.CreateScalarKeyFrameAnimation();
@@ -640,230 +692,62 @@ public static class CelebrationConfetti
         return visual;
     }
 
-    // Flight + sway in one Offset animation: keyframes at equal
-    // arc-length steps along the eased path, so the compositor's
-    // linear interpolation reads as smooth motion — the easing lives
-    // in the uneven TIME spacing between keyframes (slow parts bunch
-    // the times, fast parts spread them). Uniform-time samples (#343)
-    // bunched where slow and jumped where fast, which read as steps.
-    private static Vector3KeyFrameAnimation FlightWithSway(
-        Compositor compositor,
-        FlightKey[] keys, float sway, Vector3 offset, int swayWaves)
+    // Closed-form flight coefficients, one quadratic per style:
+    // x(t) = x0 + drift·t (+ sway sine in the expression),
+    // y(t) = y0 + qb·t + qa·t² — evaluated every frame by an
+    // ExpressionAnimation (Microsoft Learn: the expression is
+    // re-calculated every frame), so the parabola stays exact and
+    // there is no keyframe sampling to step. Same start/apex/end
+    // geometry as the #343 paths.
+    private static (float X0, float Drift, float Y0, float Qa, float Qb) FlightCoefficients(
+        Random random, CelebrationStyle style, double width, double height)
     {
-        var animation = compositor.CreateVector3KeyFrameAnimation();
-        const int denseSteps = 200;
-        const int keyCount = 48;
-        // Dense samples of the full position function.
-        var dense = new Vector3[denseSteps + 1];
-        for (var i = 0; i <= denseSteps; i++)
-            dense[i] = PositionAt(keys, (float)i / denseSteps, sway, swayWaves, offset);
-        // Cumulative chord length along the dense samples.
-        var cumulative = new float[denseSteps + 1];
-        for (var i = 1; i <= denseSteps; i++)
-            cumulative[i] = cumulative[i - 1] + Vector3.Distance(dense[i], dense[i - 1]);
-        var keyTimes = new List<float>();
-        var total = cumulative[denseSteps];
-        if (total < 1e-3f)
+        float x0;
+        float drift;
+        float y0;
+        float qa;
+        float qb;
+        switch (style)
         {
-            // Degenerate path (no movement): uniform-time samples.
-            for (var i = 0; i <= 16; i++)
-                keyTimes.Add(i / 16f);
-        }
-        else
-        {
-            for (var k = 0; k <= keyCount; k++)
-                keyTimes.Add(TimeAtArcLength(cumulative, total * k / keyCount, denseSteps));
-        }
-        // The path's own keyframe times survive (the Fountain apex):
-        // a keyframe exactly at the apex keeps the turn sharp instead
-        // of rounded over by the chord approximation.
-        foreach (var (time, _, _) in keys)
-        {
-            var seen = false;
-            foreach (var t in keyTimes)
-            {
-                if (MathF.Abs(t - time) < 1e-3f)
-                {
-                    seen = true;
-                    break;
-                }
-            }
-            if (!seen)
-                keyTimes.Add(time);
-        }
-        keyTimes.Sort();
-        // Strictly increasing times (a near-duplicate would be a
-        // zero-length step for the compositor).
-        var prev = -1f;
-        foreach (var t in keyTimes)
-        {
-            if (t <= prev + 1e-4f)
-                continue;
-            prev = t;
-            animation.InsertKeyFrame(t, PositionAt(keys, t, sway, swayWaves, offset));
-        }
-        return animation;
-    }
-
-    // Full flight position at normalized time t: eased path position
-    // + piece offset + lateral sway. One function, so the dense
-    // sampling and the keyframes can never disagree.
-    private static Vector3 PositionAt(
-        FlightKey[] keys, float t, float sway, int swayWaves, Vector3 offset)
-    {
-        var position = PositionAtEased(keys, t) + offset;
-        position.X += sway * MathF.Sin(swayWaves * MathF.PI * t);
-        return position;
-    }
-
-    // Time at which the flight has covered `target` length: linear
-    // interpolation between the dense samples bracketing it.
-    private static float TimeAtArcLength(float[] cumulative, float target, int denseSteps)
-    {
-        if (target <= 0f)
-            return 0f;
-        if (target >= cumulative[denseSteps])
-            return 1f;
-        var lo = 0;
-        var hi = denseSteps;
-        while (lo < hi)
-        {
-            var mid = (lo + hi) / 2;
-            if (cumulative[mid] < target)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        var prev = cumulative[lo - 1];
-        var span = cumulative[lo] - prev;
-        var f = span > 0f ? (target - prev) / span : 0f;
-        return ((lo - 1) + f) / denseSteps;
-    }
-
-    // Position on the path at time t, with the segment's cubic-bezier
-    // easing applied to the local progress: the fall accelerates the
-    // whole way down, the rise decelerates the whole way up.
-    private static Vector3 PositionAtEased(FlightKey[] keys, float t)
-    {
-        for (var i = 0; i < keys.Length - 1; i++)
-        {
-            var (t0, p0, _) = keys[i];
-            var (t1, p1, ease) = keys[i + 1];
-            if (t <= t1)
-            {
-                var f = t1 > t0 ? (t - t0) / (t1 - t0) : 0f;
-                if (ease is { } e)
-                    f = CubicBezierY(e.C1, e.C2, f);
-                return Vector3.Lerp(p0, p1, f);
-            }
-        }
-        return keys[^1].Position;
-    }
-
-    // Evaluate a cubic-bezier easing curve at progress x: find t with
-    // Bx(t) = x (Newton + bisection fallback), return By(t). P0=(0,0),
-    // P3=(1,1); control points in [0,1] so Bx is monotonic.
-    private static float CubicBezierY(Vector2 c1, Vector2 c2, float x)
-    {
-        if (x <= 0f)
-            return 0f;
-        if (x >= 1f)
-            return 1f;
-        // Newton iterations on Bx(t) − x = 0.
-        var t = x;
-        for (var i = 0; i < 8; i++)
-        {
-            var dx = CubicBezierDerivative(c1.X, c2.X, t);
-            if (MathF.Abs(dx) < 1e-6f)
+            case CelebrationStyle.Fountain:
+                // 3 fountains across the bottom (mac shootUp): rise
+                // on a parabola through start → apex (t=0.45) → end
+                // below the bottom. The parabola's vertex lands near
+                // t≈0.5, so the turn is smooth instead of cornered.
+                var fountains = new[] { 1.0 / 6, 0.5, 5.0 / 6 };
+                x0 = (float)(width * fountains[random.Next(fountains.Length)]
+                    + (random.NextDouble() - 0.5) * width * 0.16);
+                drift = (float)((random.NextDouble() - 0.5) * width * 0.5);
+                var peak = (float)(height * (0.7 + random.NextDouble() * 0.3));
+                y0 = (float)height + 20;
+                var apexY = (float)height - peak;
+                var endY = (float)height + 30;
+                var d1 = apexY - y0;
+                var d2 = endY - y0;
+                qa = (d1 - 0.45f * d2) / (0.45f * 0.45f - 0.45f);
+                qb = d2 - qa;
                 break;
-            var next = t - (CubicBezierComponent(c1.X, c2.X, t) - x) / dx;
-            if (MathF.Abs(next - t) < 1e-6f)
-            {
-                t = next;
+            case CelebrationStyle.FallingPetals:
+                // Accelerating fall from rest (mac classicFall):
+                // y = y0 + (end − y0)·t².
+                x0 = (float)(random.NextDouble() * width);
+                drift = (float)((random.NextDouble() - 0.5) * 60);
+                y0 = -24;
+                qa = (float)height + 24 - y0;
+                qb = 0f;
                 break;
-            }
-            t = Math.Clamp(next, 0f, 1f);
+            default:
+                // Decelerating rise: y = y0 + Δ·(2t − t²), stops at
+                // the top instead of falling back.
+                x0 = (float)(random.NextDouble() * width);
+                drift = (float)((random.NextDouble() - 0.5) * 120);
+                y0 = (float)height + 20;
+                var delta = -30 - y0;
+                qa = -delta;
+                qb = 2 * delta;
+                break;
         }
-        // Bisection fallback if Newton did not converge.
-        if (MathF.Abs(CubicBezierComponent(c1.X, c2.X, t) - x) > 1e-3f)
-        {
-            var lo = 0f;
-            var hi = 1f;
-            for (var i = 0; i < 12; i++)
-            {
-                t = (lo + hi) / 2;
-                if (CubicBezierComponent(c1.X, c2.X, t) < x)
-                    lo = t;
-                else
-                    hi = t;
-            }
-        }
-        return CubicBezierComponent(c1.Y, c2.Y, t);
+        return (x0, drift, y0, qa, qb);
     }
-
-    // One component of a cubic bezier with P0=0, P3=1.
-    private static float CubicBezierComponent(float c1, float c2, float t)
-    {
-        var u = 1f - t;
-        return 3f * u * u * t * c1 + 3f * u * t * t * c2 + t * t * t;
-    }
-
-    // Derivative of the component above (for Newton's method).
-    private static float CubicBezierDerivative(float c1, float c2, float t)
-    {
-        var u = 1f - t;
-        return 3f * u * u * c1 + 6f * u * t * (c2 - c1) + 3f * t * t * (1f - c2);
-    }
-
-    // Fountain burst (mac shootUp): 3 fountains across the bottom, wide
-    // spread, arc up near the top (mac peak 0.7–1.0), then fall below.
-    // Flight keys: (time, position, easing into that keyframe).
-    private static (Vector3 Start, FlightKey[] Keys) FountainPath(
-        Random random, double width, double height)
-    {
-        var fountains = new[] { 1.0 / 6, 0.5, 5.0 / 6 };
-        var fx = (float)(width * fountains[random.Next(fountains.Length)]
-            + (random.NextDouble() - 0.5) * width * 0.16);
-        var drift = (float)((random.NextDouble() - 0.5) * width * 0.5);
-        var peak = (float)(height * (0.7 + random.NextDouble() * 0.3));
-        var start = new Vector3(fx, (float)height + 20, 0);
-        var apex = new Vector3(fx + drift * 0.4f, (float)height - peak, 0);
-        var end = new Vector3(fx + drift, (float)height + 30, 0);
-        return (start, [(0f, start, null), (0.45f, apex, EaseOut), (1f, end, EaseIn)]);
-    }
-
-    // Petals falling straight from above (mac classicFall): no mid
-    // waypoint, accelerating fall (gravity) — the old mid keyframe is
-    // what read as a hitch halfway down.
-    private static (Vector3 Start, FlightKey[] Keys) FallPath(
-        Random random, double width, double height)
-    {
-        var x0 = (float)(random.NextDouble() * width);
-        var drift = (float)((random.NextDouble() - 0.5) * 60);
-        var start = new Vector3(x0, -24, 0);
-        var end = new Vector3(x0 + drift, (float)height + 24, 0);
-        return (start, [(0f, start, null), (1f, end, EaseIn)]);
-    }
-
-    // Embers floating up (new dreamy rise): slow, decelerating, full
-    // width, fades at the top instead of falling back.
-    private static (Vector3 Start, FlightKey[] Keys) EmberPath(
-        Random random, double width, double height)
-    {
-        var x0 = (float)(random.NextDouble() * width);
-        var drift = (float)((random.NextDouble() - 0.5) * 120);
-        var start = new Vector3(x0, (float)height + 20, 0);
-        var end = new Vector3(x0 + drift, -30, 0);
-        return (start, [(0f, start, null), (1f, end, EaseOut)]);
-    }
-
-    // Standard cubic easings (decelerate up, accelerate down) as
-    // control points — evaluated in PositionAtEased, not as
-    // CompositionEasingFunctions (a keyframe's easing would re-run
-    // per sampled interval and pulse the velocity).
-    private static readonly (Vector2 C1, Vector2 C2) EaseOut =
-        (new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f));
-
-    private static readonly (Vector2 C1, Vector2 C2) EaseIn =
-        (new Vector2(0.55f, 0.055f), new Vector2(0.675f, 0.19f));
+}
 }
