@@ -72,6 +72,46 @@ public sealed class OnPageSpike
     public OnPageSpike()
         => _uiQueue = DispatcherQueue.GetForCurrentThread();
 
+    /// <summary>The paragraph being read, where it IS now (this
+    /// round): the anchor's live rect while the anchor is alive
+    /// (Empty when the paragraph is off-screen), the last-known rect
+    /// once the anchor is gone. The chain reads this on every advance
+    /// — the rect captured when reading started goes stale the moment
+    /// the page scrolls. Read-only: a failed anchor read returns
+    /// Empty without dropping the anchor (the scroll poll owns the
+    /// anchor's lifecycle).</summary>
+    public Rectangle CurrentParagraphRect
+    {
+        get
+        {
+            if (_anchor is not null)
+            {
+                try { return WordFrameProbe.AnchorRect(_anchor); }
+                catch { return Rectangle.Empty; }
+            }
+            return _currentParagraphRect;
+        }
+    }
+
+    /// <summary>The anchor range itself (this round): the paragraph
+    /// being read as a UIA text range, for the chain's text-order
+    /// probe. Null when the anchor is gone. The caller must clone it
+    /// before moving any endpoint — the spike owns this range.</summary>
+    public ITextRange? AnchorRange => _anchor;
+
+    /// <summary>True while the overlay is hidden waiting for the
+    /// page to stand still (this round) — a re-show is coming. The
+    /// chain waits in that case instead of ending when the anchor is
+    /// gone.</summary>
+    public bool IsOverlayHiddenForScroll => Volatile.Read(ref _overlayHidden) == 1;
+
+    /// <summary>Raised when the paragraph is re-shown after a scroll
+    /// (this round) — realigned with word frames, or block-only on a
+    /// strong match. App retries a pending chain advance on it.
+    /// Never raised for the first show, or when the re-show stays
+    /// hidden (no strong match / outside the app window).</summary>
+    public event Action? ParagraphReshown;
+
     // Fire-and-forget probe for the paragraph just spoken: probe off the UI
     // thread (UIA can block), then draw on it. A probe already running is
     // skipped — a new session replaces it on its next start.
@@ -335,6 +375,7 @@ public sealed class OnPageSpike
                 }
                 _session.ShowBlockOnly();
                 OnPageSpikeLog.AppendLine("[Spike] re-probe align failed, strong match ok, showing block only");
+                ParagraphReshown?.Invoke();
                 return;
             }
             var windowRect = ShowFramesFor(result);
@@ -348,6 +389,7 @@ public sealed class OnPageSpike
             Volatile.Write(ref _overlayHidden, 0);
             _lastReprobeRect = Rectangle.Empty;
             OnPageSpikeLog.AppendLine("[Spike] overlay re-shown after scroll");
+            ParagraphReshown?.Invoke();
         }
         catch (Exception ex)
         {

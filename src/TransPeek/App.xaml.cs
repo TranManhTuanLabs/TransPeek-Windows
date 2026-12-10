@@ -273,7 +273,13 @@ public sealed partial class App : Application
                     isSegmentContinuation: gapKind == SegmentGapKind.Segment);
             },
             chainEnded: EndClickToListenSession,
-            getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0);
+            getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0,
+            // Chain live rect + anchor (this round): the spike is
+            // created AFTER the controller (below), so these lambdas
+            // read the field at CALL time, not at construction time.
+            getCurrentParagraphRect: () => _onPageSpike is { } s ? s.CurrentParagraphRect : Rectangle.Empty,
+            getAnchorRange: () => _onPageSpike?.AnchorRange,
+            getOverlayHiddenForScroll: () => _onPageSpike?.IsOverlayHiddenForScroll == true);
         // Bước 2: a segment starting re-syncs the highlight timer to
         // its boundary (the timer never passes the segment speaking).
         _listenChain.SegmentStarted += (startWord, endWordExclusive) =>
@@ -281,6 +287,16 @@ public sealed partial class App : Application
         // On-page highlight spike (bước 0): the probe runs after a session
         // starts (StartClickToListenAsync) and the overlay hides when it ends.
         _onPageSpike = new OnPageSpike();
+        // A pending chain advance (the paragraph was off-screen) retries
+        // when the spike re-shows the paragraph — guarded by
+        // HasPendingAdvance, so a normal mid-paragraph re-show never
+        // advances the chain.
+        _onPageSpike.ParagraphReshown += () =>
+        {
+            var chain = _listenChain;
+            if (chain is not null && chain.HasPendingAdvance)
+                _ = chain.RetryPendingAdvanceAsync();
+        };
         // The session ending on its own (the unit finished): for a chain,
         // advance to the next paragraph instead of ending the session;
         // otherwise hide the indicator and clear the session text. A
