@@ -407,11 +407,19 @@ public sealed partial class TtsPage : Page
         HighlightRowControls? holder = null;
         var row = new StackPanel { Spacing = 4 };
         var nameBlock = new StackPanel();
-        nameBlock.Children.Add(new TextBlock
+        // The info ("i") button sits right after the name (this
+        // round): it explains the title, so it belongs next to it —
+        // in the right-hand controls cluster it read as one more
+        // control button (i | hex | Show/Hide | color | Reset).
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(new TextBlock
         {
             Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Name", layer.DisplayName),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
         });
+        titleRow.Children.Add(BuildInfoButton(layer));
+        nameBlock.Children.Add(titleRow);
         nameBlock.Children.Add(new TextBlock
         {
             Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", layer.Description),
@@ -420,7 +428,6 @@ public sealed partial class TtsPage : Page
             TextWrapping = TextWrapping.Wrap,
         });
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        controls.Children.Add(BuildInfoButton(layer));
         var hexLabel = new TextBlock
         {
             FontFamily = new FontFamily("Consolas"),
