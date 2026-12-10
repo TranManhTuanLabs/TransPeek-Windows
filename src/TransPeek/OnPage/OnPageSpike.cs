@@ -93,8 +93,12 @@ public sealed class OnPageSpike
             // with blur-behind back on, a full-monitor window veils
             // the whole screen (#311); a paragraph-sized one only
             // veils the text being read.
-            var windowRect = WindowRectFor(result, monitor);
-            var strips = _overlay.ShowFrames(result.Words, windowRect);
+            // Step 1: the window must also contain the block fill
+            // (whole paragraph rect) and the vertical line (gutter
+            // left of the paragraph), not just the walked words.
+            var lineRect = VerticalLineRect(result.ParagraphRect, WindowHelpers.DpiScale(_overlay));
+            var windowRect = WindowRectFor(result, lineRect, monitor);
+            var strips = _overlay.ShowFrames(result.Words, result.ParagraphRect, lineRect, windowRect);
             OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} strips={strips} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
         }
         catch (Exception ex)
@@ -107,7 +111,7 @@ public sealed class OnPageSpike
     // frames plus a small margin, shifted (never shrunk) to stay
     // inside the monitor. Falls back to the paragraph rect, then
     // the monitor, when no frame has a usable rect.
-    private static Rectangle WindowRectFor(WordProbeResult result, Windows.Graphics.RectInt32 monitor)
+    private static Rectangle WindowRectFor(WordProbeResult result, Rectangle lineRect, Windows.Graphics.RectInt32 monitor)
     {
         const int padding = 8;
         var union = Rectangle.Empty;
@@ -116,8 +120,14 @@ public sealed class OnPageSpike
             if (!word.Rect.IsEmpty)
                 union = union.IsEmpty ? word.Rect : Rectangle.Union(union, word.Rect);
         }
-        if (union.IsEmpty)
-            union = result.ParagraphRect;
+        // Step 1: the block fill covers the whole paragraph rect
+        // (the walk may stop at 60 words) and the vertical line
+        // sits in the gutter left of it — both must fit in the
+        // window, not just the walked word frames.
+        if (!result.ParagraphRect.IsEmpty)
+            union = union.IsEmpty ? result.ParagraphRect : Rectangle.Union(union, result.ParagraphRect);
+        if (!lineRect.IsEmpty)
+            union = union.IsEmpty ? lineRect : Rectangle.Union(union, lineRect);
         if (union.IsEmpty)
             return new Rectangle(monitor.X, monitor.Y, monitor.Width, monitor.Height);
         var rect = new Rectangle(
@@ -134,5 +144,19 @@ public sealed class OnPageSpike
         if (rect.Y < monitor.Y)
             rect.Y = monitor.Y;
         return rect;
+    }
+
+    // Step 1 vertical line: a 1.75pt solid bar in the 8pt gutter
+    // left of the paragraph (HIGHLIGHT_COLORS_UX_SPEC §2/§4); its
+    // right edge sits 2pt left of the text so it never touches a
+    // glyph, and it spans the paragraph's full height (step 1
+    // follows the paragraph, not a sentence).
+    private static Rectangle VerticalLineRect(Rectangle paragraphRect, double scale)
+    {
+        if (paragraphRect.IsEmpty)
+            return Rectangle.Empty;
+        var widthPx = Math.Max(1, (int)Math.Round(1.75 * scale));
+        var gapPx = (int)Math.Round(2.0 * scale);
+        return new Rectangle(paragraphRect.X - gapPx - widthPx, paragraphRect.Y, widthPx, paragraphRect.Height);
     }
 }

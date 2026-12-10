@@ -92,7 +92,13 @@ public sealed partial class OnPageHighlightOverlay : Window
     // so the highlight reads as one continuous band; the anchor word is
     // drawn on top of its strip with the stronger alpha. Same probe
     // frames, same fill colour — only the drawing changes.
-    public int ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle windowBounds)
+    //
+    // Step 1 adds two layers around the strips (HIGHLIGHT_COLORS_
+    // UX_SPEC §2, draw order block -> word -> vertical line): the
+    // block fill over the whole paragraph rect, and the vertical line
+    // in the gutter left of it. Both arrive in physical pixels and
+    // are converted to DIPs like the word frames.
+    public int ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle paragraphRect, Rectangle lineRect, Rectangle windowBounds)
     {
         // Apply transparency here, not only on Loaded: SetBlurRegion below
         // must run after the whole-window blur is enabled, and the Loaded
@@ -129,25 +135,39 @@ public sealed partial class OnPageHighlightOverlay : Window
         // highlight strips — outside them DWM uses the window's alpha,
         // so the backdrop shows through unmodified instead of
         // grey-tinted. Applied on every segment (the strips move).
+        // Step 1: the block fill and the vertical line stay OUT of the
+        // blur region on purpose — they are flat washes over an
+        // unblurred backdrop, and blurring under them would veil the
+        // whole paragraph again.
         var blurRegionOk = TransparentWindow.SetBlurRegion(this, strips, scale);
         OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={strips.Count} ok={blurRegionOk}");
+        // Step 1 block fill first (bottom layer): the whole paragraph
+        // rect in pastel green, so the paragraph being read reads as
+        // one block behind the word strips.
+        if (!paragraphRect.IsEmpty)
+            AddFill(ToDips(paragraphRect, windowBounds, scale), 0x4D, 0xBF, 0xF2, 0xB3);
         foreach (var strip in strips)
-            AddStrip(strip, 0x4D);
+            AddFill(strip, 0x4D, 0x56, 0x66, 0xF0);
         // Anchor word on top of its strip, stronger (it composites over
         // the strip fill, so it ends up darker than the old single-chip
         // 0x73 — still the visibly strongest word, which is the point).
         if (hasAnchor)
-            AddStrip(anchor, 0x73);
+            AddFill(anchor, 0x73, 0x56, 0x66, 0xF0);
+        // Step 1 vertical line last (top layer): the thin solid bar in
+        // the gutter left of the paragraph, full paragraph height.
+        if (!lineRect.IsEmpty)
+            AddFill(ToDips(lineRect, windowBounds, scale), 0xFF, 0x8C, 0xBF, 0xFF);
         WindowHelpers.ShowWithoutActivation(this);
         return strips.Count;
     }
 
-    // One filled rectangle for a strip (or the anchor word).
-    private void AddStrip((double Left, double Top, double Right, double Bottom) rect, byte alpha)
+    // One filled rectangle (a strip, the anchor word, the block fill,
+    // or the vertical line) in DIPs, relative to the window origin.
+    private void AddFill((double Left, double Top, double Right, double Bottom) rect, byte alpha, byte red, byte green, byte blue)
     {
         var border = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(alpha, 0x56, 0x66, 0xF0)),
+            Background = new SolidColorBrush(Color.FromArgb(alpha, red, green, blue)),
             Width = Math.Max(1, rect.Right - rect.Left),
             Height = Math.Max(1, rect.Bottom - rect.Top),
         };
@@ -155,6 +175,14 @@ public sealed partial class OnPageHighlightOverlay : Window
         Canvas.SetTop(border, rect.Top);
         FrameCanvas.Children.Add(border);
     }
+
+    // A physical-pixel rect to DIPs, relative to the window origin
+    // (same conversion as the word frames above).
+    private static (double Left, double Top, double Right, double Bottom) ToDips(Rectangle rect, Rectangle windowBounds, double scale) => (
+        (rect.X - windowBounds.X) / scale,
+        (rect.Y - windowBounds.Y) / scale,
+        (rect.Right - windowBounds.X) / scale,
+        (rect.Bottom - windowBounds.Y) / scale);
 
     // Group word rects by text line, then merge neighbours on a line
     // into continuous strips. A frame joins the current line when its top
