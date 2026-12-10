@@ -52,8 +52,11 @@ using Microsoft.UI.Xaml.Hosting;
 
 // One flight key: time, position, and the cubic-bezier easing into
 // that keyframe as control points (evaluated in PositionAtEased —
-// a CompositionEasingFunction cannot be evaluated in code).
-using FlightKey = (float Time, Vector3 Position, (Vector2 C1, Vector2 C2)? Ease);
+// a CompositionEasingFunction cannot be evaluated in code). The
+// types are fully qualified: a using alias is resolved as if the
+// file had no using directives (C# spec), so Vector2/Vector3 here
+// would not resolve through using System.Numerics.
+using FlightKey = (float Time, System.Numerics.Vector3 Position, (System.Numerics.Vector2 C1, System.Numerics.Vector2 C2)? Ease);
 
 namespace TransPeek.Celebration;
 
@@ -108,6 +111,7 @@ public static class CelebrationConfetti
     // other (crash #332 01:14: Petals still live when Fountain
     // attached). UI thread only (Show runs there; Detach is
     // marshalled there), so no lock.
+    private static readonly Dictionary<FrameworkElement, Action> _activeBursts = new();
 
     /// <summary>Show a burst over the host element, random style
     /// (never the last one). Fire-and-forget: the layer detaches
