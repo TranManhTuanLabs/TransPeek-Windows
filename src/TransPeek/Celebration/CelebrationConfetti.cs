@@ -16,8 +16,10 @@
 // Composition SpriteVisual, proven safe by #308/#325. Redesign
 // 2026-12-11 (Manh test #325: all kinds showed, but only Fountain
 // read well; the other two crawled/hopped; ribbons and the star's
-// bars read as straight sticks): ribbons now twist around their long
-// axis (Y rotation, 2–3 turns) instead of tumbling in-plane; the star
+// bars read as straight sticks): ribbons are now a chain of 10
+// short segments on a travelling-wave spine (phase lagged down the
+// chain, face colour flipping per segment) instead of one capsule
+// twisting on its long axis; the star
 // cross is gone — replaced by a gold diamond (square at 45°); petals
 // and embers rock gently instead of spinning like propellers; the
 // flight position is a pure function of time — before, the easing
@@ -158,10 +160,13 @@ public static class CelebrationConfetti
             // Every visual of this burst, and the flight expressions
             // to start once the batch has ended (below).
             var allVisuals = new List<Visual>();
-            var pendingFlights = new List<(Visual Visual, ExpressionAnimation Flight)>();
+            var pendingExpressions = new List<(Visual Visual, string Property, ExpressionAnimation Animation)>();
+            var ribbonSegs = 0;
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals, end, material) = CreateParticle(compositor, random, style, palette, width, height, pendingFlights);
+                var (kind, visuals, end, material) = CreateParticle(compositor, random, style, palette, width, height, pendingExpressions);
+                if (kind == ParticleKind.Ribbon)
+                    ribbonSegs += visuals.Count;
                 if (end > longest)
                     longest = end;
                 counts[(int)kind]++;
@@ -177,7 +182,7 @@ public static class CelebrationConfetti
                     allVisuals.Add(visual);
                 }
             }
-            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]} foil={foil} bead={bead} glow={glow}");
+            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} ribbon={counts[(int)ParticleKind.Ribbon]} ribbonSegs={ribbonSegs} dot={counts[(int)ParticleKind.Dot]} foil={foil} bead={bead} glow={glow}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
@@ -187,8 +192,8 @@ public static class CelebrationConfetti
             // one inside the batch would block Completed forever. The
             // progress drives already run inside the batch, so the
             // batch still ends when the longest drive ends.
-            foreach (var (visual, flight) in pendingFlights)
-                visual.StartAnimation("Offset", flight);
+            foreach (var (visual, property, animation) in pendingExpressions)
+                visual.StartAnimation(property, animation);
 
             // Detach when the burst ends — or earlier if the host goes
             // away (window closed mid-burst). The elapsed time tells
@@ -224,10 +229,16 @@ public static class CelebrationConfetti
                 {
                     // Expressions never end on their own (Microsoft
                     // Learn: infinite lifetime until explicitly
-                    // stopped) — stop every flight, or a detached
-                    // burst would keep evaluating forever.
+                    // stopped) — stop every flight, ribbon twist and
+                    // scale expression, or a detached burst would keep
+                    // evaluating forever. Stopping a property with no
+                    // running animation is a no-op.
                     foreach (var visual in allVisuals)
+                    {
                         visual.StopAnimation("Offset");
+                        visual.StopAnimation("RotationAngle");
+                        visual.StopAnimation("Scale");
+                    }
                     // Only clear the child visual if it is still this
                     // burst's container: a newer burst may have attached
                     // its own container since — an old Detach must not
@@ -307,19 +318,17 @@ public static class CelebrationConfetti
     // fallback detach timer. The flight expressions are collected for
     // Show to start after the batch ends (an expression started
     // inside the batch would block its Completed forever).
-    // Ribbons twist around their long axis (Y rotation) instead of
-    // tumbling in-plane — a capsule tumbling in-plane reads as a
-    // straight stick.
+    // Ribbons are a chain of segments (Chawroka 2015: a spine of
+    // short pieces, head swaying, followers lagging, face colour
+    // flipping per segment) — one straight capsule twisting on its
+    // long axis only flips edge-on and back, which reads as a stick.
     private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals, TimeSpan End, ParticleMaterial Material) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
         (byte R, byte G, byte B)[] palette, double width, double height,
-        List<(Visual Visual, ExpressionAnimation Flight)> pendingFlights)
+        List<(Visual Visual, string Property, ExpressionAnimation Animation)> pendingExpressions)
     {
         var (kind, color, size, duration, delay, sway, spin, rock, swayWaves) =
             RollParticle(random, style, palette);
-        var parts = CreateClipped(compositor, random, kind, color, size);
-        // One piece per particle, so the material is the piece's.
-        var material = parts[0].Material;
 
         var flight = FlightCoefficients(random, style, width, height);
         // Sway phase is random per particle (Codalas: without it all
@@ -340,6 +349,18 @@ public static class CelebrationConfetti
         drive.InsertKeyFrame(0f, 0f, linear);
         drive.InsertKeyFrame(1f, 1f, linear);
         progress.StartAnimation("t", drive);
+
+        if (kind == ParticleKind.Ribbon)
+        {
+            var (ribbonVisuals, ribbonMaterial) = CreateRibbon(compositor, random, color, size,
+                duration, delay, flight, sway, swayOmega, swayPhase, spin, progress, pendingExpressions);
+            return (kind, ribbonVisuals, delay + duration, ribbonMaterial);
+        }
+
+        var parts = CreateClipped(compositor, random, kind, color, size);
+        // One piece per particle, so the material is the piece's.
+        var material = parts[0].Material;
+
         // One start angle for the whole particle: diamonds start at
         // 45° so they read as diamonds, not squares; everything else
         // starts at a random angle.
@@ -349,11 +370,9 @@ public static class CelebrationConfetti
         var visuals = new List<Visual>(parts.Count);
         foreach (var (visual, offset, _) in parts)
         {
-            // Ribbons twist around their long axis (Y); everything
-            // else tumbles/rocks in-plane (Z).
-            visual.RotationAxis = kind == ParticleKind.Ribbon
-                ? new Vector3(0, 1, 0)
-                : new Vector3(0, 0, 1);
+            // Everything tumbles/rocks in-plane (Z) now — ribbons
+            // take the segmented path above.
+            visual.RotationAxis = new Vector3(0, 0, 1);
             // Flight as a closed-form expression of the drive:
             // x(t) = x0 + drift·t + sway·sin(ωt + φ),
             // y(t) = y0 + qb·t + qa·t² — evaluated every frame, so
@@ -379,7 +398,7 @@ public static class CelebrationConfetti
             visual.Offset = new Vector3(
                 flight.X0 + offset.X + sway * MathF.Sin(swayPhase),
                 flight.Y0 + offset.Y, 0);
-            pendingFlights.Add((visual, flightAnimation));
+            pendingExpressions.Add((visual, "Offset", flightAnimation));
 
             // Hold full opacity, then fade out at the end.
             var fade = compositor.CreateScalarKeyFrameAnimation();
@@ -420,13 +439,199 @@ public static class CelebrationConfetti
         return (kind, visuals, delay + duration, material);
     }
 
+    // Segmented ribbon (Chawroka 2015, research report §1a): a chain
+    // of short capsules along a travelling-wave spine, not one
+    // straight capsule. The head rides the flight path; each segment
+    // hangs below it, its lateral offset a sine that travels
+    // head→tail (phase k·s − ωt), amplitude growing toward the tail
+    // so the tail flaps more than the head. The twist is the flip
+    // phase lagged along the chain (phase_i = ωt − i·Δ): each
+    // segment's width pulses with |cos| and its face colour swaps at
+    // the edge-on instant — the colour change along the body is the
+    // twist cue. 10 segments × ~11 ribbons ≈ 110 visuals per burst.
+    private const int RibbonSegments = 10;
+
+    private static (IReadOnlyList<Visual> Visuals, ParticleMaterial Material) CreateRibbon(
+        Compositor compositor, Random random,
+        (byte R, byte G, byte B) color, float size,
+        TimeSpan duration, TimeSpan delay,
+        (float X0, float Drift, float Y0, float Qa, float Qb) flight,
+        float sway, float swayOmega, float swayPhase,
+        float spin, CompositionPropertySet progress,
+        List<(Visual Visual, string Property, ExpressionAnimation Animation)> pendingExpressions)
+    {
+        // One material for the whole ribbon; each segment gets its
+        // own brush instance so its face colour can flip alone.
+        var material = RollMaterial(random, ParticleKind.Ribbon);
+        var baseColor = Windows.UI.Color.FromArgb(255, color.R, color.G, color.B);
+        var backColor = Darken(baseColor, 0.45f);
+
+        // Spine: ~0.75 wave cycles along the ribbon, travelling
+        // head→tail a few times per flight; tail amplitude 8–13% of
+        // the length (absolute pixels would fold a short ribbon over:
+        // max tangent ≈ amp/L·√(1+(2π·0.75)²), kept under ~35°).
+        var spacing = size / RibbonSegments;
+        var segLen = spacing * 1.6f;
+        const float segW = 3.5f;
+        var waveK = 2 * MathF.PI * 0.75f / size;
+        var waveOmega = 2 * MathF.PI * (1.5f + (float)random.NextDouble());
+        var wavePhase = (float)(random.NextDouble() * 2 * Math.PI);
+        var tailAmp = size * (0.08f + (float)random.NextDouble() * 0.05f);
+        var ampSlope = tailAmp / size;
+        // Twist: the roll's spin (radians over the flight) is the
+        // flip frequency; the phase lags π/6 per segment down the
+        // chain, so the twist travels along the ribbon.
+        var flipOmega = spin;
+        var flipPhase0 = (float)(random.NextDouble() * 2 * Math.PI);
+        const float deltaPhase = MathF.PI / 6;
+
+        var visuals = new List<Visual>(RibbonSegments);
+        for (var i = 0; i < RibbonSegments; i++)
+        {
+            // Segment centre distance from the head; amplitude grows
+            // toward the tail (envelope).
+            var s = spacing * (i + 0.5f);
+            var amp = tailAmp * (s / size);
+            var wavePhaseI = waveK * s + wavePhase;
+            var flipPhaseI = flipPhase0 - i * deltaPhase;
+
+            var brush = material == ParticleMaterial.Foil
+                ? FoilBrush(compositor, random, ParticleKind.Ribbon, baseColor)
+                : compositor.CreateColorBrush(baseColor);
+            var segment = NewClipped(compositor, brush, new Vector2(segW, segLen));
+            var strip = compositor.CreateRoundedRectangleGeometry();
+            strip.Size = new Vector2(segW, segLen);
+            strip.CornerRadius = new Vector2(segW / 2, segW / 2);
+            segment.Clip = compositor.CreateGeometricClip(strip);
+            // Park the segment at its t=0 spine point until the
+            // expressions start (right after the batch ends).
+            var cx = flight.X0 - segW / 2;
+            var cy = flight.Y0 - segLen / 2;
+            var lateral0 = sway * MathF.Sin(swayPhase) + amp * MathF.Sin(wavePhaseI);
+            segment.Offset = new Vector3(cx + lateral0, cy + s, 0);
+            segment.RotationAngle = MathF.Atan(ampSlope * MathF.Sin(wavePhaseI) + amp * waveK * MathF.Cos(wavePhaseI));
+            segment.Scale = new Vector3(MathF.Max(0.15f, MathF.Abs(MathF.Cos(flipPhaseI))), 1, 1);
+
+            // Offset: flight + travelling-wave lateral offset.
+            var offset = compositor.CreateExpressionAnimation(
+                "Vector3(cx + drift * prog.t + sway * Sin(swayOmega * prog.t + swayPhase) + amp * Sin(wavePhaseI - waveOmega * prog.t), " +
+                "cy + qb * prog.t + qa * prog.t * prog.t + s, 0)");
+            offset.SetReferenceParameter("prog", progress);
+            offset.SetScalarParameter("cx", cx);
+            offset.SetScalarParameter("drift", flight.Drift);
+            offset.SetScalarParameter("sway", sway);
+            offset.SetScalarParameter("swayOmega", swayOmega);
+            offset.SetScalarParameter("swayPhase", swayPhase);
+            offset.SetScalarParameter("amp", amp);
+            offset.SetScalarParameter("wavePhaseI", wavePhaseI);
+            offset.SetScalarParameter("waveOmega", waveOmega);
+            offset.SetScalarParameter("cy", cy);
+            offset.SetScalarParameter("qb", flight.Qb);
+            offset.SetScalarParameter("qa", flight.Qa);
+            offset.SetScalarParameter("s", s);
+            pendingExpressions.Add((segment, "Offset", offset));
+
+            // In-plane angle of the spine tangent at this segment.
+            var rotation = compositor.CreateExpressionAnimation(
+                "ATan(ampSlope * Sin(wavePhaseI - waveOmega * prog.t) + ampK * Cos(wavePhaseI - waveOmega * prog.t))");
+            rotation.SetReferenceParameter("prog", progress);
+            rotation.SetScalarParameter("ampSlope", ampSlope);
+            rotation.SetScalarParameter("ampK", amp * waveK);
+            rotation.SetScalarParameter("wavePhaseI", wavePhaseI);
+            rotation.SetScalarParameter("waveOmega", waveOmega);
+            pendingExpressions.Add((segment, "RotationAngle", rotation));
+
+            // Width pulse: |cos| of the lagged flip phase, floored
+            // so the segment never vanishes at edge-on.
+            var scale = compositor.CreateExpressionAnimation(
+                "Vector3(Max(0.15, Abs(Cos(flipOmega * prog.t + flipPhaseI))), 1, 1)");
+            scale.SetReferenceParameter("prog", progress);
+            scale.SetScalarParameter("flipOmega", flipOmega);
+            scale.SetScalarParameter("flipPhaseI", flipPhaseI);
+            pendingExpressions.Add((segment, "Scale", scale));
+
+            // Hold full opacity, then fade out at the end (same as
+            // the other particles).
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.Duration = duration;
+            fade.DelayTime = delay;
+            fade.InsertKeyFrame(0f, 1f);
+            fade.InsertKeyFrame(0.75f, 1f);
+            fade.InsertKeyFrame(1f, 0f);
+            segment.StartAnimation("Opacity", fade);
+
+            // Face colour flips at the edge-on instants (Cos = 0),
+            // when the segment is thinnest so the swap is invisible.
+            // Foil keeps its gradient (no flip).
+            if (material == ParticleMaterial.Matte && brush is CompositionColorBrush colorBrush)
+                FlipFaceColor(compositor, colorBrush, duration, delay, baseColor, backColor, flipOmega, flipPhaseI);
+
+            visuals.Add(segment);
+        }
+        return (visuals, material);
+    }
+
+    // Face-colour keyframes for one ribbon segment (Microsoft Learn:
+    // CompositionColorBrush.Color is animatable via
+    // brush.StartAnimation("Color", colorAnimation)). The face is
+    // front while Cos(flip) > 0 and back while Cos(flip) < 0, so the
+    // colour swaps exactly where the width pulse hits edge-on.
+    private static void FlipFaceColor(
+        Compositor compositor, CompositionColorBrush brush,
+        TimeSpan duration, TimeSpan delay,
+        Windows.UI.Color front, Windows.UI.Color back,
+        float flipOmega, float flipPhaseI)
+    {
+        var animation = compositor.CreateColorKeyFrameAnimation();
+        animation.Duration = duration;
+        animation.DelayTime = delay;
+        // No flip at all (zero spin): hold the front colour.
+        if (MathF.Abs(flipOmega) < 1e-6f)
+        {
+            animation.InsertKeyFrame(0f, front);
+            animation.InsertKeyFrame(1f, front);
+            brush.StartAnimation("Color", animation);
+            return;
+        }
+        // Face at t=0, from the sign of Cos at the segment's phase.
+        var showingFront = MathF.Cos(flipPhaseI) >= 0;
+        animation.InsertKeyFrame(0f, showingFront ? front : back);
+        // Edge-on crossings: flip phase = π/2 + nπ between t=0 and t=1.
+        var p0 = flipPhaseI;
+        var p1 = flipPhaseI + flipOmega;
+        var lo = MathF.Min(p0, p1);
+        var hi = MathF.Max(p0, p1);
+        var nMin = (int)MathF.Ceiling((lo - MathF.PI / 2) / MathF.PI);
+        var nMax = (int)MathF.Floor((hi - MathF.PI / 2) / MathF.PI);
+        var crossings = new List<float>();
+        for (var n = nMin; n <= nMax; n++)
+        {
+            var t = (MathF.PI / 2 + n * MathF.PI - flipPhaseI) / flipOmega;
+            if (t > 0f && t < 1f)
+                crossings.Add(t);
+        }
+        crossings.Sort();
+        foreach (var t in crossings)
+        {
+            // Swap within ~5ms of edge-on, while the segment is thinnest.
+            // (Near the ends the pre-swap keyframe is skipped: the
+            // start/end keyframe already holds the old colour.)
+            if (t > 0.005f)
+                animation.InsertKeyFrame(t - 0.005f, showingFront ? front : back);
+            showingFront = !showingFront;
+            animation.InsertKeyFrame(t, showingFront ? front : back);
+        }
+        animation.InsertKeyFrame(1f, showingFront ? front : back);
+        brush.StartAnimation("Color", animation);
+    }
+
     // Roll one particle's traits (mac ConfettiView.swift): shape mix,
     // size, flight time, stagger delay, sway, tumble/rock. Ranges are
     // wide on purpose — #325 read as too uniform. Spin is a full
     // tumble (fountain only); rock is a gentle back-and-forth
     // (petals/embers — a constant full-turn spin is what read as
-    // hopping/crawling there). Ribbons spin is the twist around
-    // their long axis, counted in full turns.
+    // hopping/crawling there). Ribbons spin is the flip frequency of
+    // the segmented twist, counted in full turns over the flight.
     private static (ParticleKind Kind, (byte R, byte G, byte B) Color, float Size,
         TimeSpan Duration, TimeSpan Delay, float Sway, float Spin, float Rock, int SwayWaves)
         RollParticle(Random random, CelebrationStyle style,
@@ -438,15 +643,17 @@ public static class CelebrationConfetti
         // carry the old play share, so the shape mix stays varied.
         var kind = style switch
         {
+            // Ribbons are ~12% now: each ribbon is 10 segments, so
+            // ~11 ribbons per burst keeps the total near ~190 visuals.
             CelebrationStyle.Fountain => roll < 0.35 ? ParticleKind.Diamond
-                : roll < 0.60 ? ParticleKind.Ribbon
+                : roll < 0.47 ? ParticleKind.Ribbon
                 : roll < 0.80 ? ParticleKind.Circle : ParticleKind.Paper,
             CelebrationStyle.FallingPetals => roll < 0.25 ? ParticleKind.Diamond
-                : roll < 0.50 ? ParticleKind.Ribbon
+                : roll < 0.37 ? ParticleKind.Ribbon
                 : roll < 0.65 ? ParticleKind.Circle
                 : roll < 0.80 ? ParticleKind.Dot : ParticleKind.Paper,
             _ => roll < 0.30 ? ParticleKind.Diamond
-                : roll < 0.40 ? ParticleKind.Ribbon
+                : roll < 0.42 ? ParticleKind.Ribbon
                 : roll < 0.70 ? ParticleKind.Dot
                 : roll < 0.85 ? ParticleKind.Circle : ParticleKind.Paper,
         };
@@ -557,18 +764,10 @@ public static class CelebrationConfetti
                 square.CornerRadius = new Vector2(corner, corner);
                 diamond.Clip = compositor.CreateGeometricClip(square);
                 return [(diamond, Vector3.Zero, material)];
-            case ParticleKind.Ribbon:
-                // Long fluttering streamer: thin capsule. The twist
-                // (Y-axis spin) is set on the visual in CreateParticle.
-                var w = 3.5f;
-                var ribbon = NewClipped(compositor, brush, new Vector2(w, size));
-                var strip = compositor.CreateRoundedRectangleGeometry();
-                strip.Size = new Vector2(w, size);
-                strip.CornerRadius = new Vector2(w / 2, w / 2);
-                ribbon.Clip = compositor.CreateGeometricClip(strip);
-                return [(ribbon, new Vector3((size - w) / 2, 0, 0), material)];
             default:
                 // Rounded paper (mac rectangle, corners softened).
+                // (Ribbons never reach here: CreateParticle sends
+                // them to the segmented builder instead.)
                 var pw = size;
                 var ph = size * (0.7f + (float)random.NextDouble() * 0.3f);
                 var paper = NewClipped(compositor, brush, new Vector2(pw, ph));
@@ -612,29 +811,7 @@ public static class CelebrationConfetti
         switch (material)
         {
             case ParticleMaterial.Foil:
-                // Metallic foil: light → color → dark. Flat pieces get
-                // a random diagonal; ribbons run the sheen along the
-                // body for satin. Gold diamonds keep their gold.
-                var foil = compositor.CreateLinearGradientBrush();
-                foil.ColorStops.Add(compositor.CreateColorGradientStop(0f, Lighten(baseColor, 0.45f)));
-                foil.ColorStops.Add(compositor.CreateColorGradientStop(0.5f, baseColor));
-                foil.ColorStops.Add(compositor.CreateColorGradientStop(1f, Darken(baseColor, 0.55f)));
-                if (kind == ParticleKind.Ribbon)
-                {
-                    foil.StartPoint = new Vector2(0.5f, 0f);
-                    foil.EndPoint = new Vector2(0.5f, 1f);
-                }
-                else if (random.Next(2) == 0)
-                {
-                    foil.StartPoint = new Vector2(0f, 0f);
-                    foil.EndPoint = new Vector2(1f, 1f);
-                }
-                else
-                {
-                    foil.StartPoint = new Vector2(1f, 0f);
-                    foil.EndPoint = new Vector2(0f, 1f);
-                }
-                return (foil, material);
+                return (FoilBrush(compositor, random, kind, baseColor), material);
             case ParticleMaterial.Bead:
                 // Glossy bead: bright center fading to color at the
                 // edge, highlight offset so the light feels off-center.
@@ -659,6 +836,35 @@ public static class CelebrationConfetti
             default:
                 return (compositor.CreateColorBrush(baseColor), material);
         }
+    }
+
+    // Metallic foil: light → color → dark. Flat pieces get a random
+    // diagonal; ribbons run the sheen along the body for satin. Gold
+    // diamonds keep their gold.
+    private static CompositionLinearGradientBrush FoilBrush(
+        Compositor compositor, Random random, ParticleKind kind,
+        Windows.UI.Color baseColor)
+    {
+        var foil = compositor.CreateLinearGradientBrush();
+        foil.ColorStops.Add(compositor.CreateColorGradientStop(0f, Lighten(baseColor, 0.45f)));
+        foil.ColorStops.Add(compositor.CreateColorGradientStop(0.5f, baseColor));
+        foil.ColorStops.Add(compositor.CreateColorGradientStop(1f, Darken(baseColor, 0.55f)));
+        if (kind == ParticleKind.Ribbon)
+        {
+            foil.StartPoint = new Vector2(0.5f, 0f);
+            foil.EndPoint = new Vector2(0.5f, 1f);
+        }
+        else if (random.Next(2) == 0)
+        {
+            foil.StartPoint = new Vector2(0f, 0f);
+            foil.EndPoint = new Vector2(1f, 1f);
+        }
+        else
+        {
+            foil.StartPoint = new Vector2(1f, 0f);
+            foil.EndPoint = new Vector2(0f, 1f);
+        }
+        return foil;
     }
 
     // Lerp a color toward white (foil highlight / bead center).
