@@ -394,11 +394,12 @@ public sealed partial class TtsPage : Page
         HighlightColorsPanel.Children.Add(hideToggle);
     }
 
-    // One layer's row: name + description, info ("i") popover, hex
-    // (display only), Show/Hide toggle, color well (a button whose
-    // flyout holds the native ColorPicker), Reset — with 6 preset
-    // swatches below it (spec §1). The Vertical line row also gets
-    // the "Line follows" picker below its swatches.
+    // One layer's row: name, info ("i") popover, hex (display
+    // only), Show/Hide toggle, color well (a button whose flyout
+    // holds the native ColorPicker), Reset — with 6 preset swatches
+    // below it and the description right of the swatches (spec §1).
+    // The Vertical line row also gets the "Line follows" picker below
+    // its swatches.
     private StackPanel BuildHighlightRow(HighlightLayer layer)
     {
         // The holder is assigned at the end of this method; the
@@ -420,13 +421,17 @@ public sealed partial class TtsPage : Page
         });
         titleRow.Children.Add(BuildInfoButton(layer));
         nameBlock.Children.Add(titleRow);
-        nameBlock.Children.Add(new TextBlock
+        // The description sits right of the preset swatches (this
+        // round, Manh's preference): the space right of the swatches
+        // was empty, and under the name it pushed the row taller.
+        var description = new TextBlock
         {
             Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", layer.Description),
             FontSize = 12,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80)),
             TextWrapping = TextWrapping.Wrap,
-        });
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var hexLabel = new TextBlock
         {
@@ -510,7 +515,16 @@ public sealed partial class TtsPage : Page
             swatches.Children.Add(swatch);
             swatchControls.Add((ellipse, presetHex));
         }
-        row.Children.Add(swatches);
+        // Swatches + description in one row: the presets on the left,
+        // the description filling the empty space right of them.
+        var swatchRow = new Grid { ColumnSpacing = 12 };
+        swatchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        swatchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(swatches, 0);
+        Grid.SetColumn(description, 1);
+        swatchRow.Children.Add(swatches);
+        swatchRow.Children.Add(description);
+        row.Children.Add(swatchRow);
         if (layer.Key == "Line")
             row.Children.Add(BuildLineFollowsRow());
         var holderBuilt = new HighlightRowControls

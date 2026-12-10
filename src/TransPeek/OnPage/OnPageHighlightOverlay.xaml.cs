@@ -46,7 +46,7 @@ public sealed partial class OnPageHighlightOverlay : Window
     // the vertical-line rect — all in DIPs relative to the window
     // origin. Empty = that layer has no frame (the block fill still
     // shows). The underline is derived from the strips + word rect
-    // at draw time (one 2.5pt bar under each).
+    // at draw time (one 1.5pt bar under each).
     private List<(double Left, double Top, double Right, double Bottom)> _sentenceStrips = [];
     private (double Left, double Top, double Right, double Bottom)? _wordRectDips;
     private (double Left, double Top, double Right, double Bottom)? _clusterRectDips;
@@ -59,8 +59,9 @@ public sealed partial class OnPageHighlightOverlay : Window
     // session needs it to size the vertical bar in points (step 3).
     public double DpiScale => _scale;
 
-    // The underline's height in DIPs: 2.5pt, at 96 DPI (spec §2).
-    private const double UnderlineHeightDips = 2.5 * 4.0 / 3.0;
+    // The underline's height in DIPs: 1.5pt, at 96 DPI (thinned from
+    // 2.5pt — Manh 2026-12-11: the on-page underline read too thick).
+    private const double UnderlineHeightDips = 1.5 * 4.0 / 3.0;
 
     // The fill layers' fixed opacity: 0.30 (spec §2). The line +
     // underline are solid (0xFF, passed directly).
@@ -258,7 +259,7 @@ public sealed partial class OnPageHighlightOverlay : Window
         // the paragraph, spanning the followed unit's height.
         if (OnPageHighlightStyle.LineShown && _lineRectDips.HasValue)
             AddFill(_lineRectDips.Value, OnPageHighlightStyle.LineColor, 0xFF);
-        // Bước 3 underline last (top layer): a 2.5pt solid bar under
+        // Bước 3 underline last (top layer): a 1.5pt solid bar under
         // each sentence strip and under the word. It shows even when
         // the fills are off (spec §2) — the strips exist whether or
         // not their fill is drawn.
@@ -271,7 +272,7 @@ public sealed partial class OnPageHighlightOverlay : Window
         }
     }
 
-    // A 2.5pt solid bar directly under a strip/word rect: the
+    // A 1.5pt solid bar directly under a strip/word rect: the
     // underline sits at the rect's bottom edge, just below the text.
     private static (double Left, double Top, double Right, double Bottom) UnderlineRect(
         (double Left, double Top, double Right, double Bottom) rect) => (
