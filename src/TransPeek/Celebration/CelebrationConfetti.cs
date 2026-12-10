@@ -495,7 +495,10 @@ public static class CelebrationConfetti
             var wavePhaseI = waveK * s + wavePhase;
             var flipPhaseI = flipPhase0 - i * deltaPhase;
 
-            var brush = material == ParticleMaterial.Foil
+            // Explicit type: the two branches are different brush
+            // subtypes (linear gradient vs solid color) — `var`
+            // cannot pick a common type for the ternary (CS0173).
+            CompositionBrush brush = material == ParticleMaterial.Foil
                 ? FoilBrush(compositor, random, ParticleKind.Ribbon, baseColor)
                 : compositor.CreateColorBrush(baseColor);
             var segment = NewClipped(compositor, brush, new Vector2(segW, segLen));
