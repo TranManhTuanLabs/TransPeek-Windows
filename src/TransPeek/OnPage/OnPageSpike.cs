@@ -5,8 +5,11 @@
 // overlay hides while the paragraph moves and re-shows when the page stands
 // still (the session keeps its pointer — the voice reads on underneath).
 
+using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
+using FlaUI.Core;
+using FlaUI.UIA3;
 using Microsoft.UI.Dispatching;
 using TransPeek.Core.ContinuousListen;
 using TransPeek.Interop;
@@ -50,6 +53,21 @@ public sealed class OnPageSpike
     private int _overlayHidden;
     private int _stablePolls;
     private Rectangle _lastReprobeRect;
+    // The scroll re-show anchor (this round): the paragraph's own
+    // text range from the first probe, plus the process/window it
+    // belongs to and the opening words to find it by text when the
+    // range goes stale. The range tracks its text, so after a scroll
+    // its rects are the paragraph's new position — the re-show no
+    // longer probes the fixed click point (which shows a different
+    // paragraph after a scroll; company log #338: 48x block-only
+    // vs 9x re-shown). _lastPollRect is the last rect the poll saw
+    // (used for stillness detection when the anchor is lost).
+    private ITextRange? _anchor;
+    private string _anchorProcessName = "";
+    private Rectangle _anchorWindowRect;
+    private string _anchorSearchText = "";
+    private bool _anchorLostLogged;
+    private Rectangle _lastPollRect;
 
     public OnPageSpike()
         => _uiQueue = DispatcherQueue.GetForCurrentThread();
@@ -72,6 +90,10 @@ public sealed class OnPageSpike
         // And stops the old session's scroll poll (the new session
         // starts its own when its probe result arrives).
         StopScrollPoll();
+        // A new session drops the old session's anchor (its range
+        // belongs to the old paragraph).
+        _anchor = null;
+        _anchorLostLogged = false;
         if (Interlocked.Exchange(ref _probeRunning, 1) == 1)
         {
             OnPageSpikeLog.AppendLine("[Spike] probe busy, skipped");
@@ -80,16 +102,17 @@ public sealed class OnPageSpike
         ProbeAsync(spokenText, point, paragraphRect, epoch, realign: false);
     }
 
-    // The probe itself (shared by the first show and the scroll
-    // re-probe): UIA off the UI thread, then draw on it. A result
-    // that arrives after its session ended is dropped (epoch guard).
-    private void ProbeAsync(string spokenText, (int X, int Y) point, Rectangle paragraphRect, int epoch, bool realign)
+    // Run a probe on a background thread and deliver its result on
+    // the UI thread (shared by the first show and the scroll
+    // re-probes): a result that arrives after its session ended is
+    // dropped (epoch guard).
+    private void RunProbeWork(Func<WordProbeResult?> work, string spokenText, int epoch, bool realign)
     {
         _ = Task.Run(() =>
         {
             try
             {
-                var result = WordFrameProbe.Probe(point, paragraphRect, MaxWords);
+                var result = work();
                 if (result is null)
                     return;
                 _uiQueue?.TryEnqueue(() =>
@@ -118,9 +141,19 @@ public sealed class OnPageSpike
         });
     }
 
+    // The probe itself (shared by the first show and the scroll
+    // re-probe): UIA off the UI thread, then draw on it. A result
+    // that arrives after its session ended is dropped (epoch guard).
+    private void ProbeAsync(string spokenText, (int X, int Y) point, Rectangle paragraphRect, int epoch, bool realign)
+    {
+        RunProbeWork(() => WordFrameProbe.Probe(point, paragraphRect, MaxWords), spokenText, epoch, realign);
+    }
+
     // Re-probe the paragraph after the page stood still again (bước
     // 4): the same session, so the epoch is NOT bumped (a Hide in the
-    // meantime still drops the result — Hide bumps the epoch).
+    // meantime still drops the result — Hide bumps the epoch). The
+    // anchor range is tried first (it tracks the paragraph); when it
+    // is lost, the paragraph is found again by its opening words.
     private void ReprobeAsync()
     {
         if (Interlocked.Exchange(ref _probeRunning, 1) == 1)
@@ -128,7 +161,49 @@ public sealed class OnPageSpike
             OnPageSpikeLog.AppendLine("[Spike] re-probe busy, skipped");
             return;
         }
-        ProbeAsync(_currentText, _currentPoint, _currentParagraphRect, Volatile.Read(ref _epoch), realign: true);
+        var epoch = Volatile.Read(ref _epoch);
+        if (_anchor is not null)
+        {
+            var anchor = _anchor;
+            var processName = _anchorProcessName;
+            var windowRect = _anchorWindowRect;
+            RunProbeWork(() => WordFrameProbe.ProbeFromAnchor(anchor, processName, windowRect, MaxWords), _currentText, epoch, realign: true);
+            return;
+        }
+        // No anchor: resolve the document pattern fresh (any point
+        // in the same app window reaches the same document pattern)
+        // and search it for the paragraph's opening words.
+        var searchText = _anchorSearchText;
+        var point = _currentPoint;
+        RunProbeWork(() =>
+        {
+            try
+            {
+                using var automation = new UIA3Automation();
+                var element = automation.FromPoint(new Point(point.X, point.Y));
+                if (element is null)
+                    return null;
+                var pid = element.Properties.ProcessId.ValueOrDefault;
+                if (pid == 0 || pid == Environment.ProcessId)
+                    return null;
+                var pattern = WordFrameProbe.ResolveTextPattern(automation, element, pid);
+                if (pattern is null)
+                {
+                    OnPageSpikeLog.AppendLine("[Spike] FindText re-probe found no TextPattern");
+                    return null;
+                }
+                string processName;
+                try { processName = Process.GetProcessById(pid).ProcessName; }
+                catch { processName = "?"; }
+                var windowRect = WordFrameProbe.ProbeWindowRect(point);
+                return WordFrameProbe.ProbeByText(pattern, searchText, processName, windowRect, MaxWords);
+            }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Spike] FindText re-probe failed: {ex.GetType().Name} {ex.Message}");
+                return null;
+            }
+        }, _currentText, epoch, realign: true);
     }
 
     // Hide the overlay (session ended — natural end, stop, or a new session).
@@ -138,6 +213,8 @@ public sealed class OnPageSpike
         Interlocked.Increment(ref _epoch);
         // The scroll poll stops with the session (bước 4).
         StopScrollPoll();
+        // The anchor belongs to the ended session.
+        _anchor = null;
         // The highlight timer stops with the session — a stray tick
         // must never draw over the next session.
         _session?.Stop();
@@ -198,6 +275,14 @@ public sealed class OnPageSpike
             _session.Start(spokenText, result);
             if (_highlightPaused)
                 _session.Pause();
+            // Keep the paragraph's range for the scroll re-show, plus
+            // the process/window and the opening words to find it by
+            // text when the range goes stale.
+            _anchor = result.Anchor;
+            _anchorProcessName = result.ProcessName;
+            _anchorWindowRect = result.WindowRect;
+            _anchorSearchText = string.Join(" ", TextTokenizer.Tokenize(spokenText).Select(w => w.Text).Take(8));
+            _anchorLostLogged = false;
             // Bước 4: start the scroll watch (it hides the overlay
             // while the paragraph moves and re-shows it when the
             // page stands still). It runs even when the overlay
@@ -229,20 +314,19 @@ public sealed class OnPageSpike
             {
                 _lastReprobeRect = result.ParagraphRect;
                 // The words do not align — but when the re-probed
-                // paragraph still shares words with the spoken text
-                // it IS the paragraph being read (same paragraph,
-                // frames untrusted, e.g. a degraded Chrome walk):
-                // show the block wash so the paragraph stays marked
-                // instead of going dark, hold the word drawing, and
-                // keep retrying the align on later stable polls. A
-                // paragraph with no shared word is a different one
-                // (scrolled far) — stay hidden, never wash the wrong
-                // text.
-                if (!SharesSpokenWord(result))
-                {
-                    OnPageSpikeLog.AppendLine("[Spike] re-probe words do not match spoken text, staying hidden");
+                // paragraph still holds the exact words being spoken
+                // right now, in order, it IS the paragraph being read
+                // (same paragraph, frames untrusted, e.g. a degraded
+                // Chrome walk): show the block wash so the paragraph
+                // stays marked instead of going dark, hold the word
+                // drawing, and keep retrying the align on later
+                // stable polls. Anything weaker (one shared word)
+                // washed the wrong paragraph after a scroll (company
+                // log #338: 48x block-only vs 9x re-shown) — no
+                // strong match means a different paragraph: stay
+                // hidden, never wash the wrong text.
+                if (!_session.TryStrongMatch(result))
                     return;
-                }
                 var fallbackRect = ShowFramesFor(result);
                 if (fallbackRect.IsEmpty)
                 {
@@ -250,7 +334,7 @@ public sealed class OnPageSpike
                     return;
                 }
                 _session.ShowBlockOnly();
-                OnPageSpikeLog.AppendLine("[Spike] re-probe align failed, showing block only");
+                OnPageSpikeLog.AppendLine("[Spike] re-probe align failed, strong match ok, showing block only");
                 return;
             }
             var windowRect = ShowFramesFor(result);
@@ -270,15 +354,6 @@ public sealed class OnPageSpike
             OnPageSpikeLog.AppendLine($"[Spike] re-show failed: {ex.GetType().Name} {ex.Message}");
         }
     }
-
-    // Whether the re-probed paragraph shares any word core with the
-    // text being read (the block-fallback guard in ReShowResult):
-    // the spoken text is tokenized the same way the segmenter sees
-    // it, and the probe words are the re-probe's own words.
-    private bool SharesSpokenWord(WordProbeResult result)
-        => ProbeWordAlign.SharesAnyWord(
-            TextTokenizer.Tokenize(_currentText).Select(w => w.Text).ToList(),
-            result.Words.Select(w => w.Text).ToList());
 
     // Position + draw the overlay for a probe result (shared by the
     // first show and the scroll re-show). Returns the window rect, or
@@ -317,6 +392,7 @@ public sealed class OnPageSpike
         var cts = new CancellationTokenSource();
         _scrollCts = cts;
         _stablePolls = 0;
+        _lastPollRect = Rectangle.Empty;
         Volatile.Write(ref _overlayHidden, 0);
         _lastReprobeRect = Rectangle.Empty;
         var token = cts.Token;
@@ -348,11 +424,15 @@ public sealed class OnPageSpike
         _scrollCts = null;
     }
 
-    // One scroll-poll tick (background thread): the paragraph rect at
-    // the click point, compared with the last known rect. Moved ->
+    // One scroll-poll tick (background thread): the paragraph's
+    // current rect, compared with the last known rect. Moved ->
     // hide the overlay (it would point at the wrong place) and wait
     // for the page to stand still; still for 2 polls (~0.6s) -> try
     // to re-show (the re-probe verifies the words before drawing).
+    // The rect comes from the paragraph's anchor range when there
+    // is one (it tracks the text); without an anchor the
+    // point-based rect only tells whether the page moved at all,
+    // and the FindText re-show verifies the words.
     private void PollScrollOnce()
     {
         // Bước 5: the toggle is off — the overlay stays where it is
@@ -361,8 +441,41 @@ public sealed class OnPageSpike
         // flipping the toggle back on takes effect at once.
         if (!OnPageHighlightStyle.HideWhileScrolling)
             return;
-        var paraRect = WordFrameProbe.ProbeParagraphRect(_currentPoint);
-        if (paraRect is null)
+        Rectangle? current;
+        if (_anchor is not null)
+        {
+            Rectangle rect;
+            try { rect = WordFrameProbe.AnchorRect(_anchor); }
+            catch
+            {
+                // The range went stale (the provider rebuilt the
+                // tree): drop it and find the paragraph by its text
+                // on the next stable poll.
+                if (!_anchorLostLogged)
+                {
+                    _anchorLostLogged = true;
+                    OnPageSpikeLog.AppendLine("[Spike] anchor lost, will find paragraph by text");
+                }
+                _anchor = null;
+                HideOverlayForScroll();
+                _stablePolls = 0;
+                return;
+            }
+            if (rect.IsEmpty)
+            {
+                // Off-screen, not stale: the anchor is still alive,
+                // keep polling for the paragraph's return.
+                HideOverlayForScroll();
+                _stablePolls = 0;
+                return;
+            }
+            current = rect;
+        }
+        else
+        {
+            current = WordFrameProbe.ProbeParagraphRect(_currentPoint);
+        }
+        if (current is null)
         {
             // Cannot see the paragraph (app closed, focus moved):
             // hide like a move, keep polling for its return.
@@ -370,13 +483,31 @@ public sealed class OnPageSpike
             _stablePolls = 0;
             return;
         }
-        var rect = paraRect.Value;
-        if (!RectsNear(rect, _currentParagraphRect))
+        var rect2 = current.Value;
+        if (_anchor is not null)
         {
-            _currentParagraphRect = rect;
-            HideOverlayForScroll();
-            _stablePolls = 0;
-            return;
+            // Anchored: the rect IS our paragraph — a change means it moved.
+            if (!RectsNear(rect2, _currentParagraphRect))
+            {
+                _currentParagraphRect = rect2;
+                HideOverlayForScroll();
+                _stablePolls = 0;
+                return;
+            }
+        }
+        else
+        {
+            // Anchor lost: stillness means the PAGE stopped moving
+            // (the point rect is some paragraph, not necessarily
+            // ours) — the FindText re-show verifies the words
+            // before drawing anything.
+            if (!RectsNear(rect2, _lastPollRect))
+            {
+                _lastPollRect = rect2;
+                HideOverlayForScroll();
+                _stablePolls = 0;
+                return;
+            }
         }
         _stablePolls++;
         // A failed re-probe blocks retries while the paragraph sits
@@ -387,13 +518,13 @@ public sealed class OnPageSpike
         // attempt resets _stablePolls, so a repeated failure waits
         // another ~3s.
         if (Volatile.Read(ref _overlayHidden) == 1 && _stablePolls >= 2
-            && (!RectsNear(rect, _lastReprobeRect) || _stablePolls >= 10))
+            && (!RectsNear(rect2, _lastReprobeRect) || _stablePolls >= 10))
         {
             // Only re-show when the paragraph is at least partly
             // inside the app window (fully scrolled away -> no probe,
             // and the next poll just checks again — no storm).
             var windowRect = WordFrameProbe.ProbeWindowRect(_currentPoint);
-            if (!windowRect.IsEmpty && Rectangle.Intersect(rect, windowRect).IsEmpty)
+            if (!windowRect.IsEmpty && Rectangle.Intersect(rect2, windowRect).IsEmpty)
                 return;
             _stablePolls = 0;
             ReprobeAsync();
