@@ -640,44 +640,104 @@ public static class CelebrationConfetti
         return visual;
     }
 
-    // Flight + sway in one Offset animation: the sway is the lateral
-    // offset at each sampled keyframe — sway * sin(waves * pi * t),
-    // zero at both ends (one arc for fountain/embers, an S flutter
-    // for petals). The position is a pure function of time
-    // (PositionAtEased): the path's easing is applied to TIME once,
-    // then positions are sampled densely (16 steps + the path's own
-    // keyframe times, so the apex timing survives) and the keyframes
-    // carry NO easing — the compositor interpolates linearly between
-    // the eased samples. Before, the easing was attached to every
-    // sampled keyframe, so each quarter of the flight re-ran the whole
-    // ease curve — velocity pulsed slow-fast four times per flight,
-    // which read as crawling/hopping step by step (#332). This is how
-    // mac (parabola + sway·sin, TimelineView 60fps) and Android
-    // (y = y0 − vy·t + ½·g·t², LinearEasing) compute it: position as
-    // a function of time, never a keyframe easing. The offset shifts
-    // the whole flight so a piece starts at its place inside the
-    // particle; the sway is the same for every piece of one particle.
+    // Flight + sway in one Offset animation: keyframes at equal
+    // arc-length steps along the eased path, so the compositor's
+    // linear interpolation reads as smooth motion — the easing lives
+    // in the uneven TIME spacing between keyframes (slow parts bunch
+    // the times, fast parts spread them). Uniform-time samples (#343)
+    // bunched where slow and jumped where fast, which read as steps.
     private static Vector3KeyFrameAnimation FlightWithSway(
         Compositor compositor,
         FlightKey[] keys, float sway, Vector3 offset, int swayWaves)
     {
         var animation = compositor.CreateVector3KeyFrameAnimation();
-        var times = new List<float>();
-        for (var i = 0; i <= 16; i++)
-            times.Add(i / 16f);
+        const int denseSteps = 200;
+        const int keyCount = 48;
+        // Dense samples of the full position function.
+        var dense = new Vector3[denseSteps + 1];
+        for (var i = 0; i <= denseSteps; i++)
+            dense[i] = PositionAt(keys, (float)i / denseSteps, sway, swayWaves, offset);
+        // Cumulative chord length along the dense samples.
+        var cumulative = new float[denseSteps + 1];
+        for (var i = 1; i <= denseSteps; i++)
+            cumulative[i] = cumulative[i - 1] + Vector3.Distance(dense[i], dense[i - 1]);
+        var keyTimes = new List<float>();
+        var total = cumulative[denseSteps];
+        if (total < 1e-3f)
+        {
+            // Degenerate path (no movement): uniform-time samples.
+            for (var i = 0; i <= 16; i++)
+                keyTimes.Add(i / 16f);
+        }
+        else
+        {
+            for (var k = 0; k <= keyCount; k++)
+                keyTimes.Add(TimeAtArcLength(cumulative, total * k / keyCount, denseSteps));
+        }
+        // The path's own keyframe times survive (the Fountain apex):
+        // a keyframe exactly at the apex keeps the turn sharp instead
+        // of rounded over by the chord approximation.
         foreach (var (time, _, _) in keys)
         {
-            if (!times.Contains(time))
-                times.Add(time);
+            var seen = false;
+            foreach (var t in keyTimes)
+            {
+                if (MathF.Abs(t - time) < 1e-3f)
+                {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen)
+                keyTimes.Add(time);
         }
-        times.Sort();
-        foreach (var t in times)
+        keyTimes.Sort();
+        // Strictly increasing times (a near-duplicate would be a
+        // zero-length step for the compositor).
+        var prev = -1f;
+        foreach (var t in keyTimes)
         {
-            var position = PositionAtEased(keys, t) + offset;
-            position.X += sway * MathF.Sin(swayWaves * MathF.PI * t);
-            animation.InsertKeyFrame(t, position);
+            if (t <= prev + 1e-4f)
+                continue;
+            prev = t;
+            animation.InsertKeyFrame(t, PositionAt(keys, t, sway, swayWaves, offset));
         }
         return animation;
+    }
+
+    // Full flight position at normalized time t: eased path position
+    // + piece offset + lateral sway. One function, so the dense
+    // sampling and the keyframes can never disagree.
+    private static Vector3 PositionAt(
+        FlightKey[] keys, float t, float sway, int swayWaves, Vector3 offset)
+    {
+        var position = PositionAtEased(keys, t) + offset;
+        position.X += sway * MathF.Sin(swayWaves * MathF.PI * t);
+        return position;
+    }
+
+    // Time at which the flight has covered `target` length: linear
+    // interpolation between the dense samples bracketing it.
+    private static float TimeAtArcLength(float[] cumulative, float target, int denseSteps)
+    {
+        if (target <= 0f)
+            return 0f;
+        if (target >= cumulative[denseSteps])
+            return 1f;
+        var lo = 0;
+        var hi = denseSteps;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (cumulative[mid] < target)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        var prev = cumulative[lo - 1];
+        var span = cumulative[lo] - prev;
+        var f = span > 0f ? (target - prev) / span : 0f;
+        return ((lo - 1) + f) / denseSteps;
     }
 
     // Position on the path at time t, with the segment's cubic-bezier
