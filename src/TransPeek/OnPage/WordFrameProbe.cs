@@ -17,13 +17,16 @@ public sealed record WordFrame(string Text, Rectangle Rect, int Moved, bool Degr
 
 // Whole probe: the paragraph's words, its rect, the owning process, how many
 // words degraded, whether the walk was capped, and how long the probe took.
+// WindowRect is the top-level window holding the paragraph (bước 4 — the
+// overlay is clipped to it); Empty when the window could not be found.
 public sealed record WordProbeResult(
     IReadOnlyList<WordFrame> Words,
     Rectangle ParagraphRect,
     string ProcessName,
     int DegradedCount,
     bool Truncated,
-    double DurationMs);
+    double DurationMs,
+    Rectangle WindowRect);
 
 public static class WordFrameProbe
 {
@@ -57,17 +60,21 @@ public static class WordFrameProbe
             string processName;
             try { processName = Process.GetProcessById(pid).ProcessName; }
             catch { processName = "?"; }
+            // Bước 4: the top-level window, for clipping the overlay
+            // to the app window (computed once, used by the result
+            // and by the paragraph fallback below).
+            var windowRect = WindowRectOf(element);
             var pattern = ResolveTextPattern(automation, element, pid);
             if (pattern is null)
             {
                 OnPageSpikeLog.AppendLine($"[Probe] no TextPattern pid={pid} [{processName}]");
-                return ParagraphFallback(paragraphRect, processName, pid, sw);
+                return ParagraphFallback(paragraphRect, processName, pid, sw, windowRect);
             }
             var range = pattern.RangeFromPoint(new Point(point.X, point.Y));
             if (range is null)
             {
                 OnPageSpikeLog.AppendLine($"[Probe] RangeFromPoint null pid={pid} [{processName}]");
-                return ParagraphFallback(paragraphRect, processName, pid, sw);
+                return ParagraphFallback(paragraphRect, processName, pid, sw, windowRect);
             }
             try
             {
@@ -132,7 +139,7 @@ public static class WordFrameProbe
             if (raw.Count == 0)
             {
                 OnPageSpikeLog.AppendLine("[Probe] no words walked");
-                return ParagraphFallback(paragraphRect, processName, pid, sw);
+                return ParagraphFallback(paragraphRect, processName, pid, sw, windowRect);
             }
             sw.Stop();
             // Verdict pass: a frame is implausible when it is far off this
@@ -168,7 +175,7 @@ public static class WordFrameProbe
             if (truncated)
                 OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
             OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words={words.Count} degraded={degraded} truncated={truncated} paraRect=({paraRect.X},{paraRect.Y},{paraRect.Width}x{paraRect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH={medianHeight:F0} medianCharW={medianCharWidth:F1} v={OnPageSpikeLog.Version}");
-            return new WordProbeResult(words, paraRect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds);
+            return new WordProbeResult(words, paraRect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds, windowRect);
         }
         catch (Exception ex)
         {
@@ -178,6 +185,92 @@ public static class WordFrameProbe
         }
     }
 
+    // The paragraph rect at a point, light (bước 4): FromPoint ->
+    // TextPattern -> RangeFromPoint -> expand to Paragraph -> union of
+    // its bounding rects. No word walk (the scroll poll calls it
+    // every 300ms), and silent — a per-poll log line would flood the
+    // spike log. Null when the paragraph cannot be found; the caller
+    // treats that as "moved" (hide, keep polling).
+    public static Rectangle? ProbeParagraphRect((int X, int Y) point)
+    {
+        try
+        {
+            using var automation = new UIA3Automation();
+            var element = automation.FromPoint(new Point(point.X, point.Y));
+            if (element is null)
+                return null;
+            var pid = element.Properties.ProcessId.ValueOrDefault;
+            if (pid == 0 || pid == Environment.ProcessId)
+                return null;
+            var pattern = ResolveTextPattern(automation, element, pid, log: false);
+            if (pattern is null)
+                return null;
+            var range = pattern.RangeFromPoint(new Point(point.X, point.Y));
+            if (range is null)
+                return null;
+            try { range.ExpandToEnclosingUnit(TextUnit.Paragraph); } catch { }
+            var rect = UnionRects(range.GetBoundingRectangles());
+            return rect.IsEmpty ? null : rect;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // The top-level window holding the point (bước 4): walk Parent up
+    // to ControlType.Window and take its BoundingRectangle. Empty when
+    // the window cannot be found — the caller then falls back to the
+    // monitor (no clipping). Silent, same as ProbeParagraphRect.
+    public static Rectangle ProbeWindowRect((int X, int Y) point)
+    {
+        try
+        {
+            using var automation = new UIA3Automation();
+            var element = automation.FromPoint(new Point(point.X, point.Y));
+            if (element is null)
+                return Rectangle.Empty;
+            var pid = element.Properties.ProcessId.ValueOrDefault;
+            if (pid == 0 || pid == Environment.ProcessId)
+                return Rectangle.Empty;
+            return WindowRectOf(element);
+        }
+        catch
+        {
+            return Rectangle.Empty;
+        }
+    }
+
+    // Walk Parent up to the top-level window (ControlType.Window) and
+    // return its bounding rect, or Empty when no window is found.
+    // Every step is guarded — Parent / ControlType / BoundingRectangle
+    // can throw on stale elements (FlaUI issue #348, same as the
+    // ancestor walk in ResolveTextPattern). The element itself may
+    // already be the window (depth 0 checks it first).
+    private static Rectangle WindowRectOf(FlaUI.Core.AutomationElements.AutomationElement element)
+    {
+        var current = element;
+        for (var depth = 0; depth <= 25; depth++)
+        {
+            try
+            {
+                if (current.ControlType == ControlType.Window)
+                    return current.BoundingRectangle;
+            }
+            catch
+            {
+                return Rectangle.Empty;
+            }
+            FlaUI.Core.AutomationElements.AutomationElement? parent;
+            try { parent = current.Parent; }
+            catch { return Rectangle.Empty; }
+            if (parent is null)
+                return Rectangle.Empty;
+            current = parent;
+        }
+        return Rectangle.Empty;
+    }
+
     // Find a TextPattern for the point: the element itself first
     // (Word/Notepad expose it on the leaf), then its ancestors
     // (Chromium exposes one TextPattern for the whole page on the
@@ -185,9 +278,10 @@ public static class WordFrameProbe
     // is all "no TextPattern" on Chrome/Edge for exactly this), then
     // the focused element (the same source the selection monitor
     // uses). The focused pattern must belong to the same process as
-    // the point — focus may have moved since the click.
+    // the point — focus may have moved since the click. log: false
+    // silences the "via ancestor/focused" lines for the 300ms poll.
     private static FlaUI.Core.Patterns.ITextPattern? ResolveTextPattern(
-        UIA3Automation automation, FlaUI.Core.AutomationElements.AutomationElement element, int pid)
+        UIA3Automation automation, FlaUI.Core.AutomationElements.AutomationElement element, int pid, bool log = true)
     {
         FlaUI.Core.Patterns.ITextPattern? own = null;
         try { own = element.Patterns.Text.PatternOrDefault; }
@@ -216,7 +310,8 @@ public static class WordFrameProbe
             catch { break; }
             if (ancestorPattern is not null)
             {
-                OnPageSpikeLog.AppendLine($"[Probe] TextPattern via ancestor depth={depth}");
+                if (log)
+                    OnPageSpikeLog.AppendLine($"[Probe] TextPattern via ancestor depth={depth}");
                 return ancestorPattern;
             }
         }
@@ -232,7 +327,8 @@ public static class WordFrameProbe
                     var focusedPattern = focused.Patterns.Text.PatternOrDefault;
                     if (focusedPattern is not null)
                     {
-                        OnPageSpikeLog.AppendLine("[Probe] TextPattern via focused element");
+                        if (log)
+                            OnPageSpikeLog.AppendLine("[Probe] TextPattern via focused element");
                         return focusedPattern;
                     }
                 }
@@ -250,7 +346,7 @@ public static class WordFrameProbe
     // captured at click time instead of nothing — one frame over the
     // whole paragraph, marked degraded, so Chrome/Edge at least show
     // the paragraph being read.
-    private static WordProbeResult? ParagraphFallback(Rectangle capturedPara, string processName, int pid, Stopwatch sw)
+    private static WordProbeResult? ParagraphFallback(Rectangle capturedPara, string processName, int pid, Stopwatch sw, Rectangle windowRect)
     {
         if (capturedPara.IsEmpty)
         {
@@ -261,7 +357,7 @@ public static class WordFrameProbe
         var frame = new WordFrame("", capturedPara, 0, true);
         OnPageSpikeLog.AppendLine($"[Probe] paragraph fallback rect=({capturedPara.X},{capturedPara.Y},{capturedPara.Width}x{capturedPara.Height})");
         OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words=1 degraded=1 truncated=False paraRect=({capturedPara.X},{capturedPara.Y},{capturedPara.Width}x{capturedPara.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH=0 medianCharW=0.0 v={OnPageSpikeLog.Version}");
-        return new WordProbeResult(new[] { frame }, capturedPara, processName, 1, false, sw.Elapsed.TotalMilliseconds);
+        return new WordProbeResult(new[] { frame }, capturedPara, processName, 1, false, sw.Elapsed.TotalMilliseconds, windowRect);
     }
 
     // Union of a range's line rects = the range's rect (same helper as ContinuousListenController.UnionRects).

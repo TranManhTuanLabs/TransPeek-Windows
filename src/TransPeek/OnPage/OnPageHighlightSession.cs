@@ -61,7 +61,10 @@ public sealed class OnPageHighlightSession
         // Bước 3: the paragraph's sentence clusters (for the cluster
         // fill and the Line-follows-Paragraph bar).
         _clusters = SentenceClusters.ClusterRanges(spokenText, _map);
-        _probeOffset = FindProbeOffset(_map.Words, probe.Words);
+        // No match (-1) means 0 here (assume aligned — a chain
+        // paragraph speaks its whole text); TryAlignProbe keeps the
+        // -1 (a re-probe that does not match is a different paragraph).
+        _probeOffset = Math.Max(0, FindProbeOffset(_map.Words, probe.Words));
         _wordIndex = 0;
         _sentenceIndex = -1;
         _segmentEnd = int.MaxValue;
@@ -74,6 +77,47 @@ public sealed class OnPageHighlightSession
         _timer.Interval = PerWordDelay(App.Settings.RsvpWpm);
         _timer.Start();
         _sentenceIndex = _map.TotalWords == 0 ? -1 : _map.SentenceIndexForWord(0);
+        UpdateHighlight();
+    }
+
+    // Check whether a fresh probe is the same paragraph (bước 4):
+    // the first 3 spoken words must match the probed words at some
+    // offset, and the next 3 must match too (the first 3 alone could
+    // coincide with another paragraph — a repeated heading). Returns
+    // the probe offset, or -1 when the words do not match (a
+    // different paragraph — the overlay stays hidden instead of
+    // highlighting the wrong text).
+    public int TryAlignProbe(WordProbeResult probe)
+    {
+        if (!_started || _map is null)
+            return -1;
+        var offset = FindProbeOffset(_map.Words, probe.Words);
+        if (offset < 0)
+            return -1;
+        // Verify the next words too (up to 3 more, or fewer when the
+        // text is short) — the first 3 matching by coincidence is not
+        // enough to trust the frames.
+        var verify = Math.Min(3, Math.Min(_map.Words.Count - 3, probe.Words.Count - offset - 3));
+        for (var i = 0; i < verify; i++)
+        {
+            if (!string.Equals(_map.Words[3 + i].Trim(), probe.Words[offset + 3 + i].Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                return -1;
+        }
+        return offset;
+    }
+
+    // Swap in fresh frames after the page scrolled/moved (bước 4):
+    // the pointer keeps its place — the voice kept reading while the
+    // overlay was hidden, so the highlight resumes from where the
+    // timer is, not from the paragraph start. The caller verified the
+    // probe is the same paragraph (TryAlignProbe) before calling.
+    public void RealignProbe(WordProbeResult probe, int probeOffset)
+    {
+        if (!_started || _map is null)
+            return;
+        _probe = probe;
+        _probeOffset = probeOffset;
+        _sentenceIndex = _map.SentenceIndexForWord(_wordIndex);
         UpdateHighlight();
     }
 
@@ -294,12 +338,12 @@ public sealed class OnPageHighlightSession
     // words begin in the probed words by matching the first 3 spoken
     // words (trimmed, case-insensitive — UIA text and the spoken text
     // come from the same provider but whitespace can differ). No
-    // match: 0 (assume aligned — a chain paragraph speaks its
-    // whole text).
+    // match: -1 (the caller decides — Start assumes 0, TryAlignProbe
+    // treats it as a different paragraph).
     private static int FindProbeOffset(IReadOnlyList<string> spokenWords, IReadOnlyList<WordFrame> probeWords)
     {
         if (spokenWords.Count == 0 || probeWords.Count == 0)
-            return 0;
+            return -1;
         var take = Math.Min(3, spokenWords.Count);
         for (var start = 0; start + take <= probeWords.Count; start++)
         {
@@ -320,7 +364,7 @@ public sealed class OnPageHighlightSession
             }
         }
         OnPageSpikeLog.AppendLine("[Spike] align no match, offset=0");
-        return 0;
+        return -1;
     }
 
     // One word at the reader's WPM — the same formula as the Style 2

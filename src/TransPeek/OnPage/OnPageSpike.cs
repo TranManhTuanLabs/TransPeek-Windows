@@ -1,8 +1,9 @@
-// Spike driver (bước 0): runs the word-frame probe on a background thread after
+// Spike driver (bước 0–4): runs the word-frame probe on a background thread after
 // a click-to-listen session starts, then shows the frames on the click-through
 // overlay. Never touches the speak chain — the probe runs after SpeakAsync
-// returned, and a probe failure only logs. Always-on in this spike build (the
-// measurement instrument); step 1 gates it to the overlay session lifecycle.
+// returned, and a probe failure only logs. Step 4 adds the scroll watch: the
+// overlay hides while the paragraph moves and re-shows when the page stands
+// still (the session keeps its pointer — the voice reads on underneath).
 
 using System.Drawing;
 using System.Threading;
@@ -36,6 +37,18 @@ public sealed class OnPageSpike
     private int _pendingBoundaryEnd = int.MaxValue;
     private bool _hasPendingBoundary;
     private bool _highlightPaused;
+    // The scroll watch (bước 4): the current session's text, click
+    // point and paragraph rect, the poll's cancellation, and whether
+    // the overlay is hidden waiting for the page to stand still.
+    // _overlayHidden is 0/1 via Volatile (the poll thread writes it,
+    // the UI thread reads it on re-show).
+    private CancellationTokenSource? _scrollCts;
+    private string _currentText = "";
+    private (int X, int Y) _currentPoint;
+    private Rectangle _currentParagraphRect;
+    private int _overlayHidden;
+    private int _stablePolls;
+    private Rectangle _lastReprobeRect;
 
     public OnPageSpike()
         => _uiQueue = DispatcherQueue.GetForCurrentThread();
@@ -46,14 +59,31 @@ public sealed class OnPageSpike
     public void RunAsync(string spokenText, (int X, int Y) point, Rectangle paragraphRect)
     {
         OnPageSpikeLog.AppendLine($"[Spike] run len={spokenText.Length} point=({point.X},{point.Y})");
+        // Remember the session for the scroll poll (bước 4): the poll
+        // re-probes this text at this point when the page stands
+        // still again.
+        _currentText = spokenText;
+        _currentPoint = point;
+        _currentParagraphRect = paragraphRect;
         // A new session invalidates any probe still running for the old
         // one — its frames must never appear after the session ended.
         var epoch = Interlocked.Increment(ref _epoch);
+        // And stops the old session's scroll poll (the new session
+        // starts its own when its probe result arrives).
+        StopScrollPoll();
         if (Interlocked.Exchange(ref _probeRunning, 1) == 1)
         {
             OnPageSpikeLog.AppendLine("[Spike] probe busy, skipped");
             return;
         }
+        ProbeAsync(spokenText, point, paragraphRect, epoch, realign: false);
+    }
+
+    // The probe itself (shared by the first show and the scroll
+    // re-probe): UIA off the UI thread, then draw on it. A result
+    // that arrives after its session ended is dropped (epoch guard).
+    private void ProbeAsync(string spokenText, (int X, int Y) point, Rectangle paragraphRect, int epoch, bool realign)
+    {
         _ = Task.Run(() =>
         {
             try
@@ -70,7 +100,10 @@ public sealed class OnPageSpike
                         OnPageSpikeLog.AppendLine("[Spike] probe result stale, dropped");
                         return;
                     }
-                    ShowResult(result, spokenText);
+                    if (realign)
+                        ReShowResult(result, spokenText);
+                    else
+                        ShowResult(result, spokenText);
                 });
             }
             catch (Exception ex)
@@ -84,11 +117,26 @@ public sealed class OnPageSpike
         });
     }
 
+    // Re-probe the paragraph after the page stood still again (bước
+    // 4): the same session, so the epoch is NOT bumped (a Hide in the
+    // meantime still drops the result — Hide bumps the epoch).
+    private void ReprobeAsync()
+    {
+        if (Interlocked.Exchange(ref _probeRunning, 1) == 1)
+        {
+            OnPageSpikeLog.AppendLine("[Spike] re-probe busy, skipped");
+            return;
+        }
+        ProbeAsync(_currentText, _currentPoint, _currentParagraphRect, Volatile.Read(ref _epoch), realign: true);
+    }
+
     // Hide the overlay (session ended — natural end, stop, or a new session).
     public void Hide()
     {
         // Invalidate any probe still running, then hide the overlay.
         Interlocked.Increment(ref _epoch);
+        // The scroll poll stops with the session (bước 4).
+        StopScrollPoll();
         // The highlight timer stops with the session — a stray tick
         // must never draw over the next session.
         _session?.Stop();
@@ -132,25 +180,14 @@ public sealed class OnPageSpike
     {
         try
         {
-            _overlay ??= new OnPageHighlightOverlay();
-            var cx = result.ParagraphRect.X + result.ParagraphRect.Width / 2;
-            var cy = result.ParagraphRect.Y + result.ParagraphRect.Height / 2;
-            var monitor = WindowHelpers.MonitorBounds(cx, cy);
-            // Window sized to the paragraph area only (build #314):
-            // with blur-behind back on, a full-monitor window veils
-            // the whole screen (#311); a paragraph-sized one only
-            // veils the text being read.
-            // Step 1: the window must also contain the block fill
-            // (whole paragraph rect) and the vertical line (gutter
-            // left of the paragraph), not just the walked words.
-            var lineRect = VerticalLineRect(result.ParagraphRect, WindowHelpers.DpiScale(_overlay));
-            var windowRect = WindowRectFor(result, lineRect, monitor);
-            var strips = _overlay.ShowFrames(result.Words, result.ParagraphRect, lineRect, windowRect);
-            OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} strips={strips} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
+            var windowRect = ShowFramesFor(result);
+            if (windowRect.IsEmpty)
+                OnPageSpikeLog.AppendLine("[Spike] paragraph outside app window, overlay stays hidden");
             // Bước 2: start the WPM highlight session for this
             // paragraph (the sentence fill follows the voice from
             // here on). A boundary/pause that arrived before the
             // probe result applies now.
+            _overlay ??= new OnPageHighlightOverlay();
             _session ??= new OnPageHighlightSession(_overlay);
             if (_hasPendingBoundary)
             {
@@ -160,6 +197,12 @@ public sealed class OnPageSpike
             _session.Start(spokenText, result);
             if (_highlightPaused)
                 _session.Pause();
+            // Bước 4: start the scroll watch (it hides the overlay
+            // while the paragraph moves and re-shows it when the
+            // page stands still). It runs even when the overlay
+            // stayed hidden (paragraph outside the app window) — a
+            // scroll back into view re-shows it.
+            StartScrollPoll();
         }
         catch (Exception ex)
         {
@@ -167,10 +210,178 @@ public sealed class OnPageSpike
         }
     }
 
+    // A re-probe result after the page stood still (bước 4): only
+    // show when the probed words are the paragraph being read (the
+    // scroll may have put a different paragraph under the point)
+    // and the paragraph is at least partly inside the app window.
+    // The session keeps its pointer — the voice read on while the
+    // overlay was hidden, so the highlight resumes where the timer
+    // is, not from the paragraph start.
+    private void ReShowResult(WordProbeResult result, string spokenText)
+    {
+        try
+        {
+            if (_session is null)
+                return;
+            var offset = _session.TryAlignProbe(result);
+            if (offset < 0)
+            {
+                _lastReprobeRect = result.ParagraphRect;
+                OnPageSpikeLog.AppendLine("[Spike] re-probe words do not match spoken text, staying hidden");
+                return;
+            }
+            var windowRect = ShowFramesFor(result);
+            if (windowRect.IsEmpty)
+            {
+                _lastReprobeRect = result.ParagraphRect;
+                OnPageSpikeLog.AppendLine("[Spike] re-probe paragraph outside app window, staying hidden");
+                return;
+            }
+            _session.RealignProbe(result, offset);
+            Volatile.Write(ref _overlayHidden, 0);
+            _lastReprobeRect = Rectangle.Empty;
+            OnPageSpikeLog.AppendLine("[Spike] overlay re-shown after scroll");
+        }
+        catch (Exception ex)
+        {
+            OnPageSpikeLog.AppendLine($"[Spike] re-show failed: {ex.GetType().Name} {ex.Message}");
+        }
+    }
+
+    // Position + draw the overlay for a probe result (shared by the
+    // first show and the scroll re-show). Returns the window rect, or
+    // Empty when the paragraph is fully outside the app window
+    // (nothing to show — the caller keeps the overlay hidden).
+    private Rectangle ShowFramesFor(WordProbeResult result)
+    {
+        _overlay ??= new OnPageHighlightOverlay();
+        var cx = result.ParagraphRect.X + result.ParagraphRect.Width / 2;
+        var cy = result.ParagraphRect.Y + result.ParagraphRect.Height / 2;
+        var monitor = WindowHelpers.MonitorBounds(cx, cy);
+        // Window sized to the paragraph area only (build #314):
+        // with blur-behind back on, a full-monitor window veils
+        // the whole screen (#311); a paragraph-sized one only
+        // veils the text being read.
+        // Step 1: the window must also contain the block fill
+        // (whole paragraph rect) and the vertical line (gutter
+        // left of the paragraph), not just the walked words.
+        var lineRect = VerticalLineRect(result.ParagraphRect, WindowHelpers.DpiScale(_overlay));
+        var windowRect = WindowRectFor(result, lineRect, monitor);
+        if (windowRect.IsEmpty)
+            return Rectangle.Empty;
+        var strips = _overlay.ShowFrames(result.Words, result.ParagraphRect, lineRect, windowRect);
+        OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} strips={strips} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
+        return windowRect;
+    }
+
+    // The scroll watch (bước 4): a 300ms background poll that hides
+    // the overlay while the paragraph moves (scroll / window move)
+    // and re-shows it when the page stands still again. Runs only
+    // while a session is live; stopped by Hide / the next session.
+    // (Step 5 gates it behind "Hide highlights while scrolling".)
+    private void StartScrollPoll()
+    {
+        StopScrollPoll();
+        var cts = new CancellationTokenSource();
+        _scrollCts = cts;
+        _stablePolls = 0;
+        Volatile.Write(ref _overlayHidden, 0);
+        _lastReprobeRect = Rectangle.Empty;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    await Task.Delay(300, token);
+                    PollScrollOnce();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped (Hide / next session) — the poll just ends.
+            }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Spike] scroll poll failed: {ex.GetType().Name} {ex.Message}");
+            }
+        }, token);
+    }
+
+    private void StopScrollPoll()
+    {
+        try { _scrollCts?.Cancel(); } catch { }
+        _scrollCts?.Dispose();
+        _scrollCts = null;
+    }
+
+    // One scroll-poll tick (background thread): the paragraph rect at
+    // the click point, compared with the last known rect. Moved ->
+    // hide the overlay (it would point at the wrong place) and wait
+    // for the page to stand still; still for 2 polls (~0.6s) -> try
+    // to re-show (the re-probe verifies the words before drawing).
+    private void PollScrollOnce()
+    {
+        var paraRect = WordFrameProbe.ProbeParagraphRect(_currentPoint);
+        if (paraRect is null)
+        {
+            // Cannot see the paragraph (app closed, focus moved):
+            // hide like a move, keep polling for its return.
+            HideOverlayForScroll();
+            _stablePolls = 0;
+            return;
+        }
+        var rect = paraRect.Value;
+        if (!RectsNear(rect, _currentParagraphRect))
+        {
+            _currentParagraphRect = rect;
+            HideOverlayForScroll();
+            _stablePolls = 0;
+            return;
+        }
+        _stablePolls++;
+        if (Volatile.Read(ref _overlayHidden) == 1 && _stablePolls >= 2 && !RectsNear(rect, _lastReprobeRect))
+        {
+            // Only re-show when the paragraph is at least partly
+            // inside the app window (fully scrolled away -> no probe,
+            // and the next poll just checks again — no storm).
+            var windowRect = WordFrameProbe.ProbeWindowRect(_currentPoint);
+            if (!windowRect.IsEmpty && Rectangle.Intersect(rect, windowRect).IsEmpty)
+                return;
+            _stablePolls = 0;
+            ReprobeAsync();
+        }
+    }
+
+    // Hide the overlay because the paragraph moved (scroll / window
+    // move). The session's timer keeps running — the voice reads on
+    // while the overlay is hidden, and the re-show resumes from the
+    // timer's pointer.
+    private void HideOverlayForScroll()
+    {
+        if (Volatile.Read(ref _overlayHidden) == 1)
+            return;
+        Volatile.Write(ref _overlayHidden, 1);
+        OnPageSpikeLog.AppendLine("[Spike] overlay hidden (paragraph moved)");
+        _uiQueue?.TryEnqueue(() => _overlay?.HideOverlay());
+    }
+
+    // Two rects are "the same" when every edge is within 2px (UIA
+    // rects jitter by a pixel on re-query; a scroll moves by more).
+    private static bool RectsNear(Rectangle a, Rectangle b)
+        => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2
+            && Math.Abs(a.Width - b.Width) <= 2 && Math.Abs(a.Height - b.Height) <= 2;
+
     // The window rect for a probe result: the union of its word
     // frames plus a small margin, shifted (never shrunk) to stay
     // inside the monitor. Falls back to the paragraph rect, then
-    // the monitor, when no frame has a usable rect.
+    // the monitor, when no frame has a usable rect. Bước 4: clipped
+    // to the app window (the paragraph may be partly scrolled out of
+    // view — the overlay must not cover the desktop/taskbar beyond
+    // the app); Empty when the paragraph is fully outside the app
+    // window (nothing to show). An unknown window rect (Empty) means
+    // no clipping (monitor only).
     private static Rectangle WindowRectFor(WordProbeResult result, Rectangle lineRect, Windows.Graphics.RectInt32 monitor)
     {
         const int padding = 8;
@@ -190,6 +401,12 @@ public sealed class OnPageSpike
             union = union.IsEmpty ? lineRect : Rectangle.Union(union, lineRect);
         if (union.IsEmpty)
             return new Rectangle(monitor.X, monitor.Y, monitor.Width, monitor.Height);
+        if (!result.WindowRect.IsEmpty)
+        {
+            union = Rectangle.Intersect(union, result.WindowRect);
+            if (union.IsEmpty)
+                return Rectangle.Empty;
+        }
         var rect = new Rectangle(
             union.X - padding, union.Y - padding,
             union.Width + 2 * padding, union.Height + 2 * padding);
