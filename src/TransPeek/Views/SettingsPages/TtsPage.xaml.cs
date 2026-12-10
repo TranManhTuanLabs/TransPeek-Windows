@@ -277,42 +277,72 @@ public sealed partial class TtsPage : Page
     // default (Block + Line shown default ON — step 1 ships them on,
     // see AppSettings). HowItWorksKey is only set for Line +
     // Paragraph (their popovers have a "How it works" section).
+    // DisplayName/Description/Info/HowItWorksText are the resw
+    // values, verbatim (this round): the unpackaged lookup returns
+    // "" (see AppStrings), so these fallbacks are what the UI shows
+    // — never an empty row or popover. Their wording is
+    // temporarily-correct text; a later round reviews it against
+    // the final code behaviour (TASK_QUEUE debt).
     private sealed record HighlightLayer(
         string Key,
+        string DisplayName,
+        string Description,
+        string Info,
         string DefaultHex,
         bool DefaultShown,
         Func<string> GetHex,
         Action<string> SetHex,
         Func<bool> GetShown,
         Action<bool> SetShown,
-        string? HowItWorksKey);
+        string? HowItWorksKey,
+        string? HowItWorksText);
 
     private static readonly HighlightLayer[] HighlightLayers =
     [
-        new("Underline", "#5666F0", true,
+        new("Underline", "Underline",
+            "A solid 2.5 pt line under the word and sentence being read.",
+            "A thin line under the word and sentence being read, in the underline color. It shows even when the fills are off, so you can use it instead of the fills. No rectangle, so no hard edge.",
+            "#5666F0", true,
             () => App.Settings.HighlightUnderlineHex, v => App.Settings.HighlightUnderlineHex = v,
             () => App.Settings.HighlightUnderlineShown, v => App.Settings.HighlightUnderlineShown = v,
-            null),
-        new("Line", "#8CBFFF", true,
+            null, null),
+        new("Line", "Vertical line",
+            "A solid 1.75 pt bar left of the block, as tall as the unit it follows.",
+            "A thin vertical bar left of the block, as tall as the unit it follows (see 'Line follows': sentence / paragraph / block). It helps the eye find the unit being read at a glance.",
+            "#8CBFFF", true,
             () => App.Settings.HighlightLineHex, v => App.Settings.HighlightLineHex = v,
             () => App.Settings.HighlightLineShown, v => App.Settings.HighlightLineShown = v,
-            "Settings.Tts.HighlightLineHowItWorks"),
-        new("Word", "#5666F0", true,
+            "Settings.Tts.HighlightLineHowItWorks",
+            "The 'Line follows' picker chooses Sentence, Paragraph or Block (default Sentence). Fallback: chosen unit → sentence → cluster, never block. No frame means no bar. The bar still follows its unit even when that unit's fill is off."),
+        new("Word", "Word",
+            "The background of the word being spoken.",
+            "Highlights the word being spoken. It needs the app to provide the word's position (TextPattern.GetBoundingRectangles); if the app does not provide it, the word highlight is skipped.",
+            "#5666F0", true,
             () => App.Settings.HighlightWordHex, v => App.Settings.HighlightWordHex = v,
             () => App.Settings.HighlightWordShown, v => App.Settings.HighlightWordShown = v,
-            null),
-        new("Sentence", "#ABB3FE", false,
+            null, null),
+        new("Sentence", "Sentence",
+            "The background of the sentence being read.",
+            "Highlights the sentence containing the word being spoken. It needs the app to provide the sentence's position; if the app does not provide it, the sentence highlight is skipped.",
+            "#ABB3FE", false,
             () => App.Settings.HighlightSentenceHex, v => App.Settings.HighlightSentenceHex = v,
             () => App.Settings.HighlightSentenceShown, v => App.Settings.HighlightSentenceShown = v,
-            null),
-        new("Paragraph", "#FFC2D1", false,
+            null, null),
+        new("Paragraph", "Paragraph",
+            "The background of the cluster of sentences around the current one.",
+            "Highlights the paragraph containing the current sentence. A paragraph is detected by a blank line, a single line break, or an indented line. If the block has no paragraph break, the cluster is not shown — the block has its own Show toggle.",
+            "#FFC2D1", false,
             () => App.Settings.HighlightParagraphHex, v => App.Settings.HighlightParagraphHex = v,
             () => App.Settings.HighlightParagraphShown, v => App.Settings.HighlightParagraphShown = v,
-            "Settings.Tts.HighlightParagraphHowItWorks"),
-        new("Block", "#BFF2B3", true,
+            "Settings.Tts.HighlightParagraphHowItWorks",
+            "A cluster is the group of sentences around the current one: split by a blank line, a single line break, or an indented next sentence (a tab or 2+ spaces at its start; 1 space does not count). A block with no paragraph break has no cluster fill — use the block's Show toggle to fill the whole block."),
+        new("Block", "Block",
+            "The background of the whole text block being read.",
+            "Highlights the whole text block being read. It is always available when a block is detected.",
+            "#BFF2B3", true,
             () => App.Settings.HighlightBlockHex, v => App.Settings.HighlightBlockHex = v,
             () => App.Settings.HighlightBlockShown, v => App.Settings.HighlightBlockShown = v,
-            null),
+            null, null),
     ];
 
     // The live controls of one built row (for RefreshHighlightRow —
@@ -379,12 +409,12 @@ public sealed partial class TtsPage : Page
         var nameBlock = new StackPanel();
         nameBlock.Children.Add(new TextBlock
         {
-            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Name", layer.Key),
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Name", layer.DisplayName),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         });
         nameBlock.Children.Add(new TextBlock
         {
-            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", ""),
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", layer.Description),
             FontSize = 12,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x80, 0x80, 0x80)),
             TextWrapping = TextWrapping.Wrap,
@@ -501,7 +531,7 @@ public sealed partial class TtsPage : Page
         var content = new StackPanel { MaxWidth = 320, Spacing = 4 };
         content.Children.Add(new TextBlock
         {
-            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Info", ""),
+            Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Info", layer.Info),
             TextWrapping = TextWrapping.Wrap,
         });
         if (layer.HowItWorksKey is not null)
@@ -514,7 +544,7 @@ public sealed partial class TtsPage : Page
             });
             content.Children.Add(new TextBlock
             {
-                Text = AppStrings.Get(layer.HowItWorksKey, ""),
+                Text = AppStrings.Get(layer.HowItWorksKey, layer.HowItWorksText ?? ""),
                 TextWrapping = TextWrapping.Wrap,
             });
         }
