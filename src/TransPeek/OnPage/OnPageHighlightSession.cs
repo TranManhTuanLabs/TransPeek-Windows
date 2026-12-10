@@ -108,18 +108,17 @@ public sealed class OnPageHighlightSession
     {
         if (!_started || _map is null)
             return -1;
-        var offset = FindProbeOffset(_map.Words, probe.Words);
+        var probeTexts = probe.Words.Select(w => w.Text).ToList();
+        var take = Math.Min(3, _map.Words.Count);
+        var verify = Math.Max(0, Math.Min(3, _map.Words.Count - 3));
+        var offset = ProbeWordAlign.FindOffset(_map.Words, probeTexts, take, verify);
         if (offset < 0)
-            return -1;
-        // Verify the next words too (up to 3 more, or fewer when the
-        // text is short) — the first 3 matching by coincidence is not
-        // enough to trust the frames.
-        var verify = Math.Min(3, Math.Min(_map.Words.Count - 3, probe.Words.Count - offset - 3));
-        for (var i = 0; i < verify; i++)
         {
-            if (!string.Equals(_map.Words[3 + i].Trim(), probe.Words[offset + 3 + i].Text.Trim(), StringComparison.OrdinalIgnoreCase))
-                return -1;
+            OnPageSpikeLog.AppendLine("[Spike] align no match, offset=0");
+            return -1;
         }
+        if (offset != 0)
+            OnPageSpikeLog.AppendLine($"[Spike] align offset={offset}");
         return offset;
     }
 
@@ -406,35 +405,26 @@ public sealed class OnPageHighlightSession
     // The probe walks from the paragraph start, but the spoken text
     // can start mid-paragraph (a selection): find where the spoken
     // words begin in the probed words by matching the first 3 spoken
-    // words (trimmed, case-insensitive — UIA text and the spoken text
-    // come from the same provider but whitespace can differ). No
-    // match: -1 (the caller decides — Start assumes 0, TryAlignProbe
-    // treats it as a different paragraph).
+    // words through ProbeWordAlign (word cores, not exact text — the
+    // spoken text keeps punctuation attached while UIA splits it off,
+    // and UIA returns empty space words between lines). No match: -1
+    // (the caller decides — Start assumes 0, TryAlignProbe treats it
+    // as a different paragraph).
     private static int FindProbeOffset(IReadOnlyList<string> spokenWords, IReadOnlyList<WordFrame> probeWords)
     {
         if (spokenWords.Count == 0 || probeWords.Count == 0)
             return -1;
+        var probeTexts = probeWords.Select(w => w.Text).ToList();
         var take = Math.Min(3, spokenWords.Count);
-        for (var start = 0; start + take <= probeWords.Count; start++)
+        var start = ProbeWordAlign.FindOffset(spokenWords, probeTexts, take, verify: 0);
+        if (start < 0)
         {
-            var match = true;
-            for (var i = 0; i < take; i++)
-            {
-                if (!string.Equals(spokenWords[i].Trim(), probeWords[start + i].Text.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    match = false;
-                    break;
-                }
-            }
-            if (match)
-            {
-                if (start != 0)
-                    OnPageSpikeLog.AppendLine($"[Spike] align offset={start}");
-                return start;
-            }
+            OnPageSpikeLog.AppendLine("[Spike] align no match, offset=0");
+            return -1;
         }
-        OnPageSpikeLog.AppendLine("[Spike] align no match, offset=0");
-        return -1;
+        if (start != 0)
+            OnPageSpikeLog.AppendLine($"[Spike] align offset={start}");
+        return start;
     }
 
     // One word at the reader's WPM — the same formula as the Style 2
