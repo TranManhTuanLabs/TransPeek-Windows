@@ -32,7 +32,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Top bar (paused only): 4 pickers tight (6 px, so they fit
@@ -184,12 +183,12 @@
 
         <!-- Hint while playing (the only control affordance — the
              buttons stay hidden until pause, like mac). -->
-        <TextBlock x:Name="HintTextBlock" Grid.Row="2" Margin="0,8,0,0"
+        <TextBlock x:Name="HintTextBlock" Grid.Row="3" Margin="0,8,0,0"
                    Text="Space play/pause • ←/→ step • ↑/↓ speed • Swipe ↑/↓ font size"
                    FontSize="12" Foreground="Gray" HorizontalAlignment="Center" Visibility="Collapsed" />
 
         <!-- Progress (paused only): seek slider + status. -->
-        <Grid x:Name="ProgressGrid" Grid.Row="3" Margin="0,8,0,0" Visibility="Collapsed">
+        <Grid x:Name="ProgressGrid" Grid.Row="4" Margin="0,8,0,0" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -201,7 +200,7 @@
         <!-- Controls (paused only): X / Restart / Rewind / Play /
              Forward / Maximize, centered. At full size the Reading
              time sits left and the hint right, like the window. -->
-        <Grid x:Name="ControlsGrid" Grid.Row="4" Margin="0,8,0,0" Visibility="Collapsed">
+        <Grid x:Name="ControlsGrid" Grid.Row="5" Margin="0,8,0,0" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -239,15 +238,21 @@
                        Text="Space play/pause • ←/→ step • ↑/↓ speed" />
         </Grid>
 
-        <!-- Completion (paused + finished, mac §14.5): at full size the
-             full congratulations sentence, at the small size just
-             "Congratulations!" — mac shows the sentence + share
-             full-size only. The share row below it (next row) shares
-             the real stats of the finished read. -->
-        <TextBlock x:Name="CompletionText" Grid.Row="5" Text="Congratulations!" FontSize="13" FontWeight="SemiBold"
-                   HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed" />
-        <StackPanel x:Name="CompletionShareRowPanel" Grid.Row="6" Orientation="Horizontal" Spacing="10"
-                    HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed" />
+        <!-- Completion (paused + finished, mac §14.5): the
+             congratulations line + the share row, above the progress
+             bar — same place as the Full window (FastReadWindow
+             CompletionPanel, directly above its progress bar), so the
+             share row sits inside the reading area, not below the
+             transport. At full size the full congratulations
+             sentence, at the small size just "Congratulations!" — mac
+             shows the sentence + share full-size only. The share row
+             shares the real stats of the finished read. -->
+        <StackPanel x:Name="CompletionPanel" Grid.Row="2" Margin="0,8,0,0" Spacing="4">
+            <TextBlock x:Name="CompletionText" Text="Congratulations!" FontSize="13" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" Visibility="Collapsed" />
+            <StackPanel x:Name="CompletionShareRowPanel" Orientation="Horizontal" Spacing="10"
+                        HorizontalAlignment="Center" Visibility="Collapsed" />
+        </StackPanel>
 
         <!-- Voice panel (feature/fastread-speaker-style2): the voice
              picker + speed, as an in-tree overlay above the transport
@@ -258,7 +263,7 @@
              on the panel itself, or while a voice dropdown is open.
              The voice picks share the Settings → TTS keys, the speed
              shares SpeechRate. -->
-        <Border x:Name="VoicePanel" Grid.RowSpan="7" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+        <Border x:Name="VoicePanel" Grid.RowSpan="6" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                 Margin="0,0,0,56" Width="300" Padding="12" CornerRadius="8" Visibility="Collapsed"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource ControlElevationBorderBrush}" BorderThickness="1"
