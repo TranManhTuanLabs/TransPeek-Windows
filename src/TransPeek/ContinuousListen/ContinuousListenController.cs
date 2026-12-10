@@ -23,6 +23,7 @@
 // monitors fire it; this controller only receives it via StartChain.
 
 using System.Drawing;
+using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using TransPeek.Core.ContinuousListen;
@@ -59,6 +60,30 @@ public sealed class ContinuousListenController
     // Fresh DPI scale per probe (the hidden window's scale; 1.0 at 96
     // DPI): the probe offsets are points, converted to pixels with it.
     private readonly Func<double> _getDpiScale;
+    // Live paragraph rect from the overlay spike (this round): where
+    // the paragraph being read IS now — the captured rect goes stale
+    // the moment the page scrolls. Empty when the paragraph is
+    // off-screen (the anchor is alive but has no rect). Null when App
+    // did not wire the spike (the ladder falls back to the captured
+    // rect, as before).
+    private readonly Func<Rectangle>? _getCurrentParagraphRect;
+    // The spike's anchor range (this round): the paragraph being read
+    // as a UIA text range — the text-order probe clones it and moves
+    // one paragraph forward in the DOCUMENT, never down the screen.
+    // Null when the anchor is gone (or App did not wire the spike).
+    private readonly Func<ITextRange?>? _getAnchorRange;
+    // Whether the overlay is hidden for a scroll (this round): when
+    // the anchor is gone and the last-known rect no longer matches
+    // the paragraph at its centre, a hidden overlay means a re-show
+    // is coming (wait for it); a visible one means no re-show will
+    // fire, so waiting would hang the session (end instead).
+    private readonly Func<bool>? _getOverlayHiddenForScroll;
+    // An advance is waiting for the paragraph to return on screen
+    // (this round): set when ProbeNextParagraph returns WaitForReShow,
+    // cleared by a retried advance, Cancel, or EndChain. App retries
+    // it when the spike re-shows the paragraph — guarded by this flag
+    // so a normal mid-paragraph re-show never advances the chain.
+    private bool _pendingAdvance;
     private readonly ContinuousListenChain _chain = new();
     // Segments of the paragraph being spoken (bước 2): the queue the
     // chain drains one SpeechEnded at a time. Empty when idle, or
@@ -96,16 +121,32 @@ public sealed class ContinuousListenController
     /// already cleans up on those paths).</param>
     /// <param name="getDpiScale">Physical pixels per DIP (1.0 at 96
     /// DPI / 100%), read fresh per probe.</param>
+    /// <param name="getCurrentParagraphRect">Live rect of the paragraph
+    /// being read, from the overlay spike (this round) — Empty when
+    /// the paragraph is off-screen. Null = no spike wired (the ladder
+    /// falls back to the captured rect).</param>
+    /// <param name="getAnchorRange">The spike's anchor range (this
+    /// round) for the text-order probe. Null = anchor gone / no spike
+    /// wired.</param>
+    /// <param name="getOverlayHiddenForScroll">Whether the overlay is
+    /// hidden for a scroll (this round). Null = unknown (the chain
+    /// ends instead of waiting when the anchor is gone).</param>
     public ContinuousListenController(
         Func<string, string, Task<bool>> speak,
         Func<string, string, SegmentGapKind, Task<bool>> speakSegment,
         Action chainEnded,
-        Func<double> getDpiScale)
+        Func<double> getDpiScale,
+        Func<Rectangle>? getCurrentParagraphRect = null,
+        Func<ITextRange?>? getAnchorRange = null,
+        Func<bool>? getOverlayHiddenForScroll = null)
     {
         _speak = speak;
         _speakSegment = speakSegment;
         _chainEnded = chainEnded;
         _getDpiScale = getDpiScale;
+        _getCurrentParagraphRect = getCurrentParagraphRect;
+        _getAnchorRange = getAnchorRange;
+        _getOverlayHiddenForScroll = getOverlayHiddenForScroll;
     }
 
     /// <summary>True while a chain is active (a first chunk was spoken
@@ -186,13 +227,14 @@ public sealed class ContinuousListenController
         return true;
     }
 
-    /// <summary>Advance on SpeechEnded: probe below the paragraph just
-    /// read for the next paragraph; speak it, or end the chain when
-    /// there is none (end of page) or the speak fails. No
-    /// ConfigureAwait(false) here on purpose: the probe runs on a
-    /// background thread (Task.Run), but the continuation — the speak
-    /// callback — must resume on the caller's (UI) thread, because App's
-    /// speech service is driven from there.</summary>
+    /// <summary>Advance on SpeechEnded: find the next paragraph in
+    /// DOCUMENT order (not screen order) and speak it, or end the
+    /// chain when there is none, or wait when the paragraph being read
+    /// is off-screen (see ProbeNextParagraph). No ConfigureAwait(false)
+    /// here on purpose: the probe runs on a background thread
+    /// (Task.Run), but the continuation — the speak callback — must
+    /// resume on the caller's (UI) thread, because App's speech
+    /// service is driven from there.</summary>
     public async Task AdvanceAsync()
     {
         if (!_chain.IsActive)
@@ -201,16 +243,26 @@ public sealed class ContinuousListenController
         // thread. A fresh automation per probe follows the monitors'
         // pattern (they build one inside their Task.Run loop) and avoids
         // reusing a COM object across threads.
-        var nextText = await Task.Run(ProbeNextParagraphText);
+        var result = await Task.Run(ProbeNextParagraph);
         // The user may have stopped the chain while the probe ran
         // (Cancel from StopFloatSession): never speak a chunk for a
         // cancelled chain, and never fire the ended callback for one
         // App already cleaned up.
         if (!_chain.IsActive)
             return;
+        // The paragraph being read is off-screen: WAIT for it to come
+        // back instead of probing the scroll position — the chain must
+        // never read the paragraph at the scroll position (company log
+        // #349). App retries this advance when the spike re-shows the
+        // paragraph; the chain stays active and silent meanwhile.
+        if (result.Outcome == AdvanceOutcome.WaitForReShow)
+        {
+            _pendingAdvance = true;
+            return;
+        }
         // No new paragraph below: the page is done — end the chain and
         // let App run the normal session cleanup.
-        if (nextText is null)
+        if (result.Outcome == AdvanceOutcome.None || result.Text is null)
         {
             EndChain();
             return;
@@ -222,9 +274,27 @@ public sealed class ContinuousListenController
         // the same way (the session is over either way); a started
         // one keeps the chain active, and the next SpeechEnded
         // advances again.
-        var spoken = await _speak(nextText, _lastSpokenLanguage ?? _chain.Language);
+        var spoken = await _speak(result.Text, _lastSpokenLanguage ?? _chain.Language);
         if (!spoken)
             EndChain();
+    }
+
+    /// <summary>True when an advance is waiting for the paragraph
+    /// being read to return on screen (see AdvanceAsync) — App
+    /// retries it when the spike re-shows the paragraph.</summary>
+    public bool HasPendingAdvance => _pendingAdvance;
+
+    /// <summary>Retry a pending advance (App calls this when the
+    /// spike re-shows the paragraph after a scroll). A no-op when
+    /// nothing is pending or the chain is idle — a normal
+    /// mid-paragraph re-show must never advance the chain, so App
+    /// only calls this when HasPendingAdvance is true.</summary>
+    public Task RetryPendingAdvanceAsync()
+    {
+        if (!_pendingAdvance || !_chain.IsActive)
+            return Task.CompletedTask;
+        _pendingAdvance = false;
+        return AdvanceAsync();
     }
 
     /// <summary>End the chain without speaking further (user stopped,
@@ -234,6 +304,10 @@ public sealed class ContinuousListenController
     public void Cancel()
     {
         _chain.Cancel();
+        // A cancelled session never resumes a pending advance — a
+        // stale re-show must not speak the old page under a new
+        // session (the same reason the chain itself is cancelled).
+        _pendingAdvance = false;
         // A cancelled session never resumes its queued segments — a
         // stale SpeechEnded must not speak the old page under a new
         // session (the same reason the chain itself is cancelled).
@@ -249,24 +323,82 @@ public sealed class ContinuousListenController
     {
         if (!_chain.IsActive)
             return;
+        _pendingAdvance = false;
         _chain.Cancel();
         _chainEnded();
     }
 
-    /// <summary>Find the next paragraph's text to speak, or null when
-    /// there is none below. Runs on a background thread (see
-    /// AdvanceAsync). Probes below the current paragraph's rect at the
-    /// increasing offsets until a DIFFERENT paragraph turns up; a point
-    /// with no paragraph (or the same paragraph again) just moves to
-    /// the next offset. AcceptCandidate records the new paragraph as
-    /// current when it accepts it.</summary>
-    private string? ProbeNextParagraphText()
+    // What a probe for the next paragraph found (this round): Found
+    // carries the text to speak; WaitForReShow means the paragraph
+    // being read is off-screen — wait for it to return, never probe
+    // the scroll position; None means end of page (or the paragraph
+    // cannot be trusted and no re-show is coming).
+    private enum AdvanceOutcome { Found, WaitForReShow, None }
+
+    private sealed record AdvanceResult(AdvanceOutcome Outcome, string? Text);
+
+    /// <summary>Find the next paragraph to speak, in DOCUMENT order
+    /// (this round). Runs on a background thread (see AdvanceAsync).
+    /// (1) Text order first: move the anchor range one paragraph
+    /// forward in the document — a scroll cannot fool it, it never
+    /// uses a screen point. (2) Otherwise the live rect: the anchor
+    /// rect is where the paragraph IS now; empty means off-screen —
+    /// WAIT, never probe the scroll position. (3) When the anchor is
+    /// gone, the last-known rect must be verified at its centre
+    /// before the ladder trusts it. (4) Ladder below the refreshed /
+    /// verified rect; nothing found = end of page.</summary>
+    private AdvanceResult ProbeNextParagraph()
     {
         var current = _chain.CurrentParagraph;
         if (current is null)
-            return null;
+            return new AdvanceResult(AdvanceOutcome.None, null);
         using var automation = new UIA3Automation();
-        foreach (var point in ContinuousListenChain.NextProbePoints(current.Rect, _getDpiScale()))
+
+        var anchorRange = _getAnchorRange?.Invoke();
+        if (anchorRange is not null)
+        {
+            // (1) Text order — the next paragraph in the document.
+            if (TryGetNextParagraphByText(anchorRange, current) is { } text)
+                return new AdvanceResult(AdvanceOutcome.Found, text);
+            // (2) Live rect: the anchor is alive, so its rect is
+            // where the paragraph is NOW. Empty = off-screen: wait
+            // for it to return (the spike re-shows it, App retries).
+            var liveRect = _getCurrentParagraphRect?.Invoke();
+            if (liveRect.HasValue && liveRect.Value.IsEmpty)
+            {
+                WindowDiagnostics.AppendLine("[Chain] advance waiting: paragraph off-screen, will retry when it returns");
+                return new AdvanceResult(AdvanceOutcome.WaitForReShow, null);
+            }
+            if (liveRect.HasValue)
+                _chain.UpdateCurrentRect(liveRect.Value);
+        }
+        else if (_getAnchorRange is not null)
+        {
+            // (3) The anchor is gone — the last-known rect may be
+            // stale after a scroll. Verify it: the paragraph at its
+            // centre must still be the paragraph being read.
+            if (!VerifyCurrentRectAtCentre(automation, current))
+            {
+                if (_getOverlayHiddenForScroll?.Invoke() == true)
+                {
+                    // The overlay is hidden for scroll — a re-show is
+                    // coming and will re-probe the paragraph; wait.
+                    WindowDiagnostics.AppendLine("[Chain] advance waiting: anchor gone after scroll, will retry when the paragraph returns");
+                    return new AdvanceResult(AdvanceOutcome.WaitForReShow, null);
+                }
+                // No re-show is coming (the overlay is up) — waiting
+                // would hang the session with the voice stopped, so
+                // end the chain instead.
+                WindowDiagnostics.AppendLine("[Chain] advance ending: anchor gone and the paragraph at the last rect is a different one");
+                return new AdvanceResult(AdvanceOutcome.None, null);
+            }
+        }
+        // (4) Ladder below the refreshed / verified rect, at the
+        // densified offsets (Core): a point with no paragraph (or the
+        // same paragraph again) just moves to the next offset.
+        // AcceptCandidate records the new paragraph as current when
+        // it accepts it.
+        foreach (var point in ContinuousListenChain.NextProbePoints(_chain.CurrentParagraph!.Rect, _getDpiScale()))
         {
             var found = TryGetParagraphAt(automation, point);
             // Chain diagnosis (CI272: Word select reads only the
@@ -275,15 +407,74 @@ public sealed class ContinuousListenController
             // rect (or the provider gives no paragraph there).
             WindowDiagnostics.AppendLine(
                 $"[Chain] probe point=({point.X},{point.Y}) found={(found is not null ? $"len={found.Text.Length}" : "null")}");
-            // AcceptCandidate returns the text when this is a NEW
-            // paragraph (and records it as current); null means same
-            // paragraph / no paragraph here — try the next offset down.
-            if (found is not null && _chain.AcceptCandidate(found) is { } text)
-                return text;
+            if (found is not null && _chain.AcceptCandidate(found) is { } ladderText)
+                return new AdvanceResult(AdvanceOutcome.Found, ladderText);
         }
         WindowDiagnostics.AppendLine(
-            $"[Chain] advance none rect=({current.Rect.X},{current.Rect.Y},{current.Rect.Width}x{current.Rect.Height})");
-        return null;
+            $"[Chain] advance none rect=({_chain.CurrentParagraph.Rect.X},{_chain.CurrentParagraph.Rect.Y},{_chain.CurrentParagraph.Rect.Width}x{_chain.CurrentParagraph.Rect.Height})");
+        return new AdvanceResult(AdvanceOutcome.None, null);
+    }
+
+    /// <summary>Text order (this round): from the anchor range — the
+    /// paragraph being read — move one paragraph forward in the
+    /// DOCUMENT, never down the screen. The anchor is cloned first
+    /// (the spike owns it; moving it would move the overlay's re-show
+    /// anchor). End moves first, then Start: moving Start first would
+    /// collapse the range (Start past End). Returns the next
+    /// paragraph's text, or null when the provider cannot move in
+    /// Paragraph units — the log shows the moved counts, so the
+    /// company test proves whether Chrome's and Word's providers
+    /// honour it (runtime behaviour, not provable on Linux).</summary>
+    private string? TryGetNextParagraphByText(ITextRange anchorRange, TextParagraph current)
+    {
+        try
+        {
+            var range = anchorRange.Clone();
+            var movedEnd = range.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Paragraph, 1);
+            var movedStart = range.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Paragraph, 1);
+            WindowDiagnostics.AppendLine($"[Chain] text-order moved start={movedStart} end={movedEnd}");
+            if (movedEnd <= 0 || movedStart <= 0)
+                return null;
+            var text = range.GetText(-1);
+            if (string.IsNullOrWhiteSpace(text))
+                return null;
+            text = text.Trim();
+            // A range that failed to narrow still starts with the
+            // current paragraph's text — reject it, or the chain would
+            // re-read the same paragraph.
+            if (text.StartsWith(current.Text, StringComparison.Ordinal))
+                return null;
+            var rect = UnionRects(range.GetBoundingRectangles());
+            if (rect.IsEmpty)
+                return null;
+            // AcceptCandidate records the new paragraph as current
+            // and rejects degenerate rects (a line or a point is
+            // never a paragraph — company log #349: a 1x1 rect).
+            return _chain.AcceptCandidate(new TextParagraph(text, rect));
+        }
+        catch
+        {
+            // The provider does not support Paragraph-unit moves (or
+            // the range is gone): fall through to the point ladder.
+            return null;
+        }
+    }
+
+    /// <summary>Verify the last-known rect (this round): the paragraph
+    /// at its centre must still be the paragraph being read. Used
+    /// only when the anchor is gone — a scroll in between moves the
+    /// paragraph, and the ladder below a stale rect would catch the
+    /// paragraph at the scroll position (company log #349).</summary>
+    private bool VerifyCurrentRectAtCentre(UIA3Automation automation, TextParagraph current)
+    {
+        var centre = (current.Rect.X + current.Rect.Width / 2, current.Rect.Y + current.Rect.Height / 2);
+        var found = TryGetParagraphAt(automation, centre);
+        if (found is null)
+            return false;
+        // IsNewParagraph is false when the texts match (whitespace-
+        // normalized): the paragraph at the centre is still the one
+        // being read, so the last-known rect is valid.
+        return !ContinuousListenChain.IsNewParagraph(current.Text, found.Text);
     }
 
     /// <summary>One point's paragraph, same pattern as
@@ -339,6 +530,16 @@ public sealed class ContinuousListenController
             var rect = UnionRects(range.GetBoundingRectangles());
             if (rect.IsEmpty)
                 return null;
+            // A degenerate rect (a line or a point, not a paragraph —
+            // company log #349: the chain once accepted a 1x1 rect)
+            // is never a paragraph to read. Core's AcceptCandidate
+            // rejects it too; this is the defense in depth here, so
+            // the probe log shows the rejection at the source.
+            if (rect.Width <= 1 || rect.Height <= 1)
+            {
+                WindowDiagnostics.AppendLine($"[Chain] degenerate rect rejected ({rect.X},{rect.Y},{rect.Width}x{rect.Height})");
+                return null;
+            }
             return new TextParagraph(text.Trim(), rect);
         }
         catch
