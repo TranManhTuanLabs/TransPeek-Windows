@@ -353,6 +353,23 @@ public sealed partial class App : Application
                 }
                 catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
             },
+            diagnoseOpenOnPageLog: () =>
+            {
+                // Open onpage-spike.log in its default viewer (Notepad)
+                // so Manh can read / send the probe + overlay + gap
+                // lines. Same pattern as windows.log above; the file
+                // does not exist until a click-to-listen session runs
+                // on another app.
+                var path = OnPageSpikeLog.LogPath;
+                try
+                {
+                    if (File.Exists(path))
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    else
+                        _toast?.Show(AppStrings.Get("App.Toast.NoOnPageLog", "onpage-spike.log does not exist yet — listen to something on another app first."));
+                }
+                catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
+            },
             quit: QuitApp);
 
         _selectionMonitor = new SelectionMonitor(OnSelectionChanged);
