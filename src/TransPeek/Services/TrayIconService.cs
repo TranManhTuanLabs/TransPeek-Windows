@@ -71,6 +71,7 @@ public sealed class TrayIconService : IDisposable
         Action diagnoseWindows,
         Action diagnoseOpenLog,
         Action diagnoseOpenCelebrationLog,
+        Action diagnoseOpenCrashLog,
         Action quit)
     {
         // The constructor runs on the UI thread: the menu actions are
@@ -139,6 +140,9 @@ public sealed class TrayIconService : IDisposable
         // "Open windows.log" above (and "Open onpage-spike.log" on
         // the on-page branch).
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenCelebrationLog", "Open celebration.log", "\uE8A5", diagnoseOpenCelebrationLog));
+        // Crash log (Manh 2026-12-11): same pattern as the other log
+        // files — open crash.log directly instead of typing the path.
+        diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenCrashLog", "Open crash.log", "\uE8A5", diagnoseOpenCrashLog));
         // Record toggle (Manh 2026-11-29): the item's text shows the
         // state ("Record diagnostics log: Off/On") — no icon, the state
         // is the indicator. Clicking flips the setting and saves it.

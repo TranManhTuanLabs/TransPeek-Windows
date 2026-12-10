@@ -92,6 +92,14 @@ public static class CelebrationConfetti
     // Last style shown — the next pick never repeats it (mac).
     private static CelebrationStyle? _lastStyle;
 
+    // One live burst per host: a new Show detaches the previous
+    // burst on the same host first — otherwise the old burst's
+    // Detach (batch.Completed) can fire mid-Show and clear the new
+    // burst's container, and two bursts can live on top of each
+    // other (crash #332 01:14: Petals still live when Fountain
+    // attached). UI thread only (Show runs there; Detach is
+    // marshalled there), so no lock.
+
     /// <summary>Show a burst over the host element, random style
     /// (never the last one). Fire-and-forget: the layer detaches
     /// itself when the burst ends.</summary>
@@ -115,6 +123,12 @@ public static class CelebrationConfetti
 
         try
         {
+            // A previous burst on this host may still be live (its
+            // batch has not completed yet): detach it now, synchronously,
+            // so its Detach cannot fire mid-Show and kill this burst.
+            if (_activeBursts.TryGetValue(host, out var detachOld))
+                detachOld();
+
             var compositor = ElementCompositionPreview.GetElementVisual(host).Compositor;
             var container = compositor.CreateContainerVisual();
             container.Size = new Vector2((float)width, (float)height);
@@ -128,9 +142,12 @@ public static class CelebrationConfetti
             // were drawn (the #322 diagnostic proved only the
             // visual type matters, so there is no control group now).
             var counts = new int[Enum.GetValues<ParticleKind>().Length];
+            var longest = TimeSpan.Zero;
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals) = CreateParticle(compositor, random, style, palette, width, height);
+                var (kind, visuals, end) = CreateParticle(compositor, random, style, palette, width, height);
+                if (end > longest)
+                    longest = end;
                 counts[(int)kind]++;
                 foreach (var visual in visuals)
                     container.Children.InsertAtTop(visual);
@@ -147,6 +164,11 @@ public static class CelebrationConfetti
             var shownAt = Stopwatch.StartNew();
             var detached = false;
             RoutedEventHandler? unloaded = null;
+            // Fallback timer (stuck burst — #332 Embers 01:08:07 never
+            // detached): force-detach after the longest particle ends
+            // + margin, in case the batch never completes.
+            var timeout = new DispatcherTimer();
+            Action? detachSelf = null;
             void Detach(string reason)
             {
                 // batch.Completed can fire off the UI thread
@@ -181,13 +203,23 @@ public static class CelebrationConfetti
                 }
                 finally
                 {
+                    timeout.Stop();
                     if (unloaded is not null)
                         host.Unloaded -= unloaded;
+                    if (detachSelf is not null
+                        && _activeBursts.TryGetValue(host, out var current)
+                        && current == detachSelf)
+                        _activeBursts.Remove(host);
                 }
             }
+            detachSelf = () => Detach("replaced");
+            _activeBursts[host] = detachSelf;
             unloaded = (_, _) => Detach("unloaded");
             host.Unloaded += unloaded;
             batch.Completed += (_, _) => Detach("batch");
+            timeout.Tick += (_, _) => Detach("timeout");
+            timeout.Interval = longest + TimeSpan.FromSeconds(1);
+            timeout.Start();
         }
         catch (Exception ex)
         {
@@ -226,11 +258,12 @@ public static class CelebrationConfetti
     // by a clip. It rides the flight path (with the sway baked in as
     // the lateral offset at the sampled keyframes) and fades, and
     // tumbles or rocks in place, so the motion stays floaty without a
-    // second visual.
+    // second visual. Returns the particle's end time (delay + duration)
+    // so Show can arm the fallback detach timer.
     // Ribbons twist around their long axis (Y rotation) instead of
     // tumbling in-plane — a capsule tumbling in-plane reads as a
     // straight stick.
-    private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals) CreateParticle(
+    private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals, TimeSpan End) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
         (byte R, byte G, byte B)[] palette, double width, double height)
     {
@@ -302,7 +335,7 @@ public static class CelebrationConfetti
 
             visuals.Add(visual);
         }
-        return (kind, visuals);
+        return (kind, visuals, delay + duration);
     }
 
     // Roll one particle's traits (mac ConfettiView.swift): shape mix,

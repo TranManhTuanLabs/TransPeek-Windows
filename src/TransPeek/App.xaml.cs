@@ -359,6 +359,22 @@ public sealed partial class App : Application
                 }
                 catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
             },
+            diagnoseOpenCrashLog: () =>
+            {
+                // Open crash.log in its default viewer (Notepad) so
+                // Manh can read / send the unhandled-exception lines.
+                // Same pattern as windows.log above; the file does not
+                // exist until something is logged to it.
+                var path = Path.Combine(AppPaths.LocalDataDirectory, "crash.log");
+                try
+                {
+                    if (File.Exists(path))
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    else
+                        _toast?.Show(AppStrings.Get("App.Toast.NoCrashLog", "crash.log does not exist yet — nothing has been logged to it yet."));
+                }
+                catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
+            },
             quit: QuitApp);
 
         _selectionMonitor = new SelectionMonitor(OnSelectionChanged);
