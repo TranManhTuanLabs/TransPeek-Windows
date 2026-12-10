@@ -959,4 +959,3 @@ public static class CelebrationConfetti
         return (x0, drift, y0, qa, qb);
     }
 }
-}
