@@ -336,17 +336,6 @@ internal static class NativeMethods
     public const int WM_LBUTTONDOWN = 0x0201;
     public const int WM_RBUTTONDOWN = 0x0204;
 
-    // ----- user32: hit-testing (on-page overlay click-through) -----
-    // WM_NCHITTEST asks which part of a window is under a point; returning
-    // HTTRANSPARENT tells the system the window is not there (Microsoft
-    // Learn, WM_NCHITTEST). Documented to pass the hit test to underlying
-    // windows in the SAME thread — whether clicks reach Word/Chrome in
-    // other processes is what the #318 spike round tests (see
-    // OnPageHighlightOverlay); the proven fallback is WS_EX_LAYERED +
-    // WS_EX_TRANSPARENT, which #311 verified by hand.
-    public const uint WM_NCHITTEST = 0x0084;
-    public const int HTTRANSPARENT = -1;
-
     // ----- user32: low-level keyboard hook (Esc-to-dismiss) -----
     // The panel is a no-activate window: it never receives keyboard
     // input, so its Esc accelerator is dead until the user clicks into

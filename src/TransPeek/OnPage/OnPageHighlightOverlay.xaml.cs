@@ -1,22 +1,21 @@
 // Spike overlay window (bước 0): draws the probed word frames over the app being
 // read. Transparent + click-through + never takes focus, on top of the trigger
-// icon's TransparentWindow recipe — but WITHOUT blur-behind and WITHOUT
-// WS_EX_LAYERED (build #318). The recipe alone gives transparency; blur
-// on Win8+ produces no blur effect at all (Microsoft Learn, DWM Blur
-// Behind Overview) — it only makes DWM honour the window's alpha, and
-// that composition path veils the backdrop grey (#311/#314/#316: the
-// paragraph area stayed grey-tinted). LAYERED forces CPU composition, so
-// the WinUI swap chain never paints into it (Kenny Kerr, Microsoft
-// Learn: layered windows are processed by the CPU; DirectX is "left out
-// in the cold") — that is why #313 (blur off + LAYERED) went opaque
-// black: only the black-cleared GDI surface showed. Without both, the
-// swap chain composites normally through the transparent system backdrop.
-// Click-through now comes from WM_NCHITTEST → HTTRANSPARENT in the
-// TransparentWindow subclass (same-thread per the Learn doc — whether
-// clicks reach Word/Chrome in other processes is test #1 for this
-// build; the fallback is WS_EX_LAYERED + WS_EX_TRANSPARENT, which #311
-// verified by hand). The window is sized to the paragraph area only
-// (build #314). The frames are drawn in DIPs, converted from the probe's
+// icon's TransparentWindow recipe: the recipe alone gives transparency, the
+// WS_EX_LAYERED + WS_EX_TRANSPARENT pair is what lets mouse clicks fall
+// through to the app below (Microsoft Learn, "Layered Windows": hit-testing
+// a layered window follows its shape and alpha, but with WS_EX_TRANSPARENT
+// the shape is ignored and mouse events pass to the windows underneath —
+// TRANSPARENT alone, build #310, left clicks stuck on the overlay). Five
+// builds settle it (2026-12-10): blur is REQUIRED — skipping it went
+// opaque black in both #313 and #318 — and LAYERED is REQUIRED for
+// cross-process click-through (#318's WM_NCHITTEST → HTTRANSPARENT only
+// passes the hit test within the same thread, so clicks stuck on Word/
+// Chrome; reverted in build #319). The remaining grey tint over the
+// paragraph area is the next step (region-limited blur under the
+// highlight strips). The window is sized to the paragraph area only
+// (build #314): with blur-behind back on, a full-monitor window veils
+// the whole screen (#311) — a paragraph-sized one only veils the text
+// being read. The frames are drawn in DIPs, converted from the probe's
 // physical pixels.
 
 using System.Drawing;
@@ -48,29 +47,36 @@ public sealed partial class OnPageHighlightOverlay : Window
         }
     }
 
-    // Transparent + click-through, no blur, no LAYERED (build #318):
-    // the icon's recipe minus the blur step (which veils the backdrop
-    // grey on Win11 — no blur effect, only alpha-honouring, per
-    // Microsoft Learn) and minus the LAYERED bit (which hides the swap
-    // chain — #313's black box). Click-through comes from WM_NCHITTEST
-    // → HTTRANSPARENT in the TransparentWindow subclass; the applied
-    // bits are read back and logged, so the spike can tell whether the
-    // style stuck. If clicks stick on the overlay in the test, revert
-    // to blur + LAYERED (build #316) and try region-limited blur under
-    // the highlight strip instead.
+    // Transparent + click-through: the icon's 6-step recipe in full
+    // (blur-behind back on — without it the window renders as an
+    // opaque black box, builds #313 and #318; the glass only veils the
+    // paragraph-sized window now, not the whole monitor), then the
+    // WS_EX_LAYERED + WS_EX_TRANSPARENT bits on top (the documented
+    // click-through pair — see the file header). The applied bits are read
+    // back and logged, so the spike can tell whether the style stuck.
     private void ApplyClickThroughTransparency()
     {
         if (_transparentApplied)
             return;
-        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: false, hitTestTransparent: true))
+        // Blur-behind restored (build #319): skipping it made the
+        // window opaque black on Word (#313 and #318) — the recipe needs all
+        // six steps; the window is paragraph-sized now, so the glass
+        // darkening stays over the text being read.
+        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: true))
         {
             OnPageSpikeLog.AppendLine("[Overlay] MakeTransparent failed");
             return;
         }
         var hwnd = WindowNative.GetWindowHandle(this);
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= (long)(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED);
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         var applied = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         _transparentApplied = true;
-        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied=True layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=False hittst=True");
+        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=True");
     }
 
     // Draw the probed word frames in a window sized to the paragraph
