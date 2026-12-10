@@ -147,6 +147,10 @@
   (feature/fastread-speaker-style2):** ArrowExpand **E9E3** (gạch
   chéo 2 đầu mũi tên — nút Maximize, thay ô vuông E922 trông như
   stop; đã xem ảnh glyph thật trên trang Segoe Fluent Icons).
+- **Glyph đã kiểm chứng trên Microsoft Learn 2026-12-11
+  (feature/celebration-confetti):** Play **E768** (tam giác nút
+  play — hạt pháo thay sao; dùng FontIcon, repo đã dùng E768 ở
+  TranslatePanelWindow/SpeakerIndicatorWindow).
 - **Bài học drag chuột (2026-11-21):** `IsLeftButtonPressed` ĐÚNG
   cả với touch (touch chạm mặt cũng là "primary action") — muốn
   chỉ chuột thì gate bằng `PointerDeviceType.Mouse`

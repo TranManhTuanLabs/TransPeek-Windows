@@ -2,30 +2,32 @@
 // ConfettiView.swift): 3 self-drawn styles, random, never repeating
 // the last one — Fountain (party-popper burst from below, 3 fountains
 // across the bottom), FallingPetals (paper and ribbons drifting down),
-// FloatingEmbers (slow dreamy rise). Shapes follow mac: circles, gold
-// stars, fluttering ribbons, rounded paper, dots. Redesign 2026-12-09
-// (Manh test #308: all rectangles looked childish; the fall hitched
-// mid-frame; one burst was a narrow phone-like column; peaks only
-// reached mid-screen): the old port dropped mac's stars and ribbons,
-// its fall had a mid waypoint, its shoot-up spawned in the center
-// column only and peaked at 25–65% height — mac peaks at 70–100%.
-// Each particle is ONE SpriteVisual (two for the star's crossed
-// bars), a direct child of the top container — the flat structure
-// of #308, which rendered. Verdict from the #322 diagnostic (Manh
-// test: only the rectangles showed): ShapeVisual itself never draws
-// in this host — it attaches and runs its full duration but paints
-// nothing — so ShapeVisual is gone entirely. Each particle is cut
-// to its shape by a CompositionGeometricClip (Compositor.
-// CreateGeometricClip(CompositionGeometry), Visual.Clip — Microsoft
-// Learn): circle/dot = ellipse, paper/ribbon = rounded rectangle.
-// The star keeps the #312 design — two crossed rounded bars (a true
-// 4-point path needs CompositionPath, whose only constructor takes
-// IGeometrySource2D, implemented only by Win2D CanvasGeometry, a new
-// package — so the cross stands until that is decided). Flight +
-// sway ride one Offset animation (the sway is the lateral offset at
-// the sampled keyframes), spin and fade ride the visual itself,
-// exactly like #308's SpriteVisual. The log line "diag clipped=90
-// circle=.. paper=.. star=.. ribbon=.. dot=.." records the shape
+// FloatingEmbers (slow dreamy rise). Shapes: circles, gold diamonds,
+// play triangles, twisting ribbons, rounded paper, dots. Redesign
+// 2026-12-11 (Manh test #325: all kinds showed, but only Fountain
+// read well; the other two crawled/hopped; ribbons and the star's
+// bars read as straight sticks): ribbons now twist around their long
+// axis (Y rotation, 2–3 turns) instead of tumbling in-plane; the star
+// cross is gone — replaced by a diamond (square at 45°) and a play
+// triangle (FontIcon glyph E768, verified on Microsoft Learn, already
+// used in this repo); petals and embers rock gently instead of
+// spinning like propellers; the flight easing now applies to every
+// sampled segment (before, only the path's own keyframes carried an
+// ease, so 75% of the flight ran linear then jumped speed at the
+// end — that is what read as a hop/crawl). Each particle is ONE
+// SpriteVisual (the play triangle is a FontIcon's element visual),
+// a direct child of the top container — the flat structure of #308,
+// which rendered. Verdict from the #322 diagnostic (Manh test: only
+// the rectangles showed): ShapeVisual itself never draws in this host
+// — it attaches and runs its full duration but paints nothing — so
+// ShapeVisual is gone entirely. SpriteVisual pieces are cut to shape
+// by a CompositionGeometricClip (Compositor.CreateGeometricClip
+// (CompositionGeometry), Visual.Clip — Microsoft Learn): circle/dot
+// = ellipse, paper/diamond = rounded rectangle. Flight + sway ride
+// one Offset animation (the sway is the lateral offset at the sampled
+// keyframes), spin/rock and fade ride the visual itself, exactly like
+// #308's SpriteVisual. The log line "diag clipped=90 circle=..
+// paper=.. diamond=.. play=.. ribbon=.. dot=.." records the shape
 // mix for the next test.
 // No Lottie (Manh 2026-12-03): particles are Composition
 // SpriteVisuals (API names verified on Microsoft Learn before
@@ -36,9 +38,12 @@
 
 using System.Diagnostics;
 using System.Numerics;
+using Windows.Foundation;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 
 namespace TransPeek.Celebration;
 
@@ -80,7 +85,7 @@ public static class CelebrationConfetti
         (0x00, 0x89, 0x7B), // teal
     ];
 
-    // Gold for the stars (mac ConfettiView.swift: 0.95, 0.72, 0.08).
+    // Gold for the diamonds (mac ConfettiView.swift: 0.95, 0.72, 0.08).
     private static readonly (byte R, byte G, byte B) Gold = (0xF2, 0xB8, 0x14);
 
     // Last style shown — the next pick never repeats it (mac).
@@ -113,6 +118,14 @@ public static class CelebrationConfetti
             var container = compositor.CreateContainerVisual();
             container.Size = new Vector2((float)width, (float)height);
 
+            // Play triangles are FontIcons, so they live as XAML
+            // children of the host (a Grid in all three call sites)
+            // — their element visuals ride the same Composition
+            // animations as the SpriteVisuals. They are removed in
+            // Detach, together with the container.
+            var hostPanel = host as Panel;
+            var glyphs = new List<FontIcon>();
+
             // One scoped batch: its Completed fires when the longest
             // particle animation ends, so cleanup needs no timer.
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -124,12 +137,12 @@ public static class CelebrationConfetti
             var counts = new int[Enum.GetValues<ParticleKind>().Length];
             for (var i = 0; i < ParticleCount; i++)
             {
-                var (kind, visuals) = CreateParticle(compositor, random, style, palette, width, height);
+                var (kind, visuals) = CreateParticle(compositor, random, style, palette, width, height, hostPanel, glyphs);
                 counts[(int)kind]++;
                 foreach (var visual in visuals)
                     container.Children.InsertAtTop(visual);
             }
-            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} star={counts[(int)ParticleKind.Star]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]}");
+            CelebrationLog.Line($"diag clipped={ParticleCount} circle={counts[(int)ParticleKind.Circle]} paper={counts[(int)ParticleKind.Paper]} diamond={counts[(int)ParticleKind.Diamond]} play={counts[(int)ParticleKind.Play]} ribbon={counts[(int)ParticleKind.Ribbon]} dot={counts[(int)ParticleKind.Dot]}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
@@ -143,6 +156,11 @@ public static class CelebrationConfetti
             void Detach(string reason)
             {
                 ElementCompositionPreview.SetElementChildVisual(host, null);
+                if (hostPanel is not null)
+                {
+                    foreach (var glyph in glyphs)
+                        hostPanel.Children.Remove(glyph);
+                }
                 CelebrationLog.Line($"detached after {shownAt.ElapsedMilliseconds}ms via {reason}");
                 if (unloaded is not null)
                     host.Unloaded -= unloaded;
@@ -178,22 +196,29 @@ public static class CelebrationConfetti
     }
 
     // Particle kinds — mac has circle/rectangle/star/ribbon; Windows
-    // adds a tiny dot for the ember style.
-    private enum ParticleKind { Circle, Paper, Star, Ribbon, Dot }
+    // adds a tiny dot for the ember style. The star cross is gone
+    // (#325: its straight bars read as sticks): a gold diamond and a
+    // play triangle take its place.
+    private enum ParticleKind { Circle, Paper, Diamond, Play, Ribbon, Dot }
 
-    // One particle: one SpriteVisual per piece (the star is two
-    // crossed bars), each cut to its shape by a clip. It rides the
-    // flight path (with the sway baked in as the lateral offset at
-    // the sampled keyframes) and fades, and tumbles in place, so
-    // the motion stays floaty without a second visual. The two bars
-    // of a star share one roll (one start angle, one spin), so the
-    // cross stays a cross while it tumbles.
+    // One particle: one SpriteVisual per piece (the play triangle is
+    // a FontIcon's element visual), each cut to its shape by a clip.
+    // It rides the flight path (with the sway baked in as the lateral
+    // offset at the sampled keyframes) and fades, and tumbles or rocks
+    // in place, so the motion stays floaty without a second visual.
+    // Ribbons twist around their long axis (Y rotation) instead of
+    // tumbling in-plane — a capsule tumbling in-plane reads as a
+    // straight stick.
     private static (ParticleKind Kind, IReadOnlyList<Visual> Visuals) CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
-        (byte R, byte G, byte B)[] palette, double width, double height)
+        (byte R, byte G, byte B)[] palette, double width, double height,
+        Panel? hostPanel, List<FontIcon> glyphs)
     {
-        var (kind, color, size, duration, delay, sway, spin) = RollParticle(random, style, palette);
-        var parts = CreateClipped(compositor, random, kind, color, size);
+        var (kind, color, size, duration, delay, sway, spin, rock, swayWaves) =
+            RollParticle(random, style, palette, hostPanel is not null);
+        var parts = kind == ParticleKind.Play
+            ? CreatePlayGlyph(hostPanel!, glyphs, color, size)
+            : CreateClipped(compositor, random, kind, color, size);
 
         var (start, keys) = style switch
         {
@@ -201,15 +226,23 @@ public static class CelebrationConfetti
             CelebrationStyle.FallingPetals => FallPath(compositor, random, width, height),
             _ => EmberPath(compositor, random, width, height),
         };
-        // One start angle for the whole particle: the star's two
-        // bars must tumble together, not drift apart.
-        var startAngle = spin != 0f ? (float)(random.NextDouble() * 2 * Math.PI) : 0f;
+        // One start angle for the whole particle: diamonds start at
+        // 45° so they read as diamonds, not squares; everything else
+        // starts at a random angle.
+        var startAngle = kind == ParticleKind.Diamond
+            ? MathF.PI / 4
+            : spin != 0f || rock != 0f ? (float)(random.NextDouble() * 2 * Math.PI) : 0f;
         var visuals = new List<Visual>(parts.Count);
         foreach (var (visual, offset) in parts)
         {
+            // Ribbons twist around their long axis (Y); everything
+            // else tumbles/rocks in-plane (Z).
+            visual.RotationAxis = kind == ParticleKind.Ribbon
+                ? new Vector3(0, 1, 0)
+                : new Vector3(0, 0, 1);
             // Flight + sway in one Offset animation, shifted so
             // the piece starts at its place inside the particle.
-            var flight = FlightWithSway(compositor, keys, sway, offset);
+            var flight = FlightWithSway(compositor, keys, sway, offset, swayWaves);
             flight.Duration = duration;
             flight.DelayTime = delay;
             visual.Offset = start + offset;
@@ -224,8 +257,21 @@ public static class CelebrationConfetti
             fade.InsertKeyFrame(1f, 0f);
             visual.StartAnimation("Opacity", fade);
 
-            // Tumble in place (dots are round, nothing to tumble).
-            if (spin != 0f)
+            // Rock gently (petals/embers) or tumble in place
+            // (fountain). Dots are round, nothing to turn.
+            if (rock != 0f)
+            {
+                var rockAnimation = compositor.CreateScalarKeyFrameAnimation();
+                rockAnimation.Duration = duration;
+                rockAnimation.DelayTime = delay;
+                rockAnimation.InsertKeyFrame(0f, startAngle);
+                rockAnimation.InsertKeyFrame(0.33f, startAngle + rock);
+                rockAnimation.InsertKeyFrame(0.66f, startAngle - rock);
+                rockAnimation.InsertKeyFrame(1f, startAngle + rock * 0.5f);
+                visual.RotationAngle = startAngle;
+                visual.StartAnimation("RotationAngle", rockAnimation);
+            }
+            else if (spin != 0f)
             {
                 var spinAnimation = compositor.CreateScalarKeyFrameAnimation();
                 spinAnimation.Duration = duration;
@@ -242,33 +288,48 @@ public static class CelebrationConfetti
     }
 
     // Roll one particle's traits (mac ConfettiView.swift): shape mix,
-    // size, flight time, stagger delay, sway, tumble.
+    // size, flight time, stagger delay, sway, tumble/rock. Ranges are
+    // wide on purpose — #325 read as too uniform. Spin is a full
+    // tumble (fountain only); rock is a gentle back-and-forth
+    // (petals/embers — a constant full-turn spin is what read as
+    // hopping/crawling there). Ribbons spin is the twist around
+    // their long axis, counted in full turns.
     private static (ParticleKind Kind, (byte R, byte G, byte B) Color, float Size,
-        TimeSpan Duration, TimeSpan Delay, float Sway, float Spin)
-        RollParticle(Random random, CelebrationStyle style, (byte R, byte G, byte B)[] palette)
+        TimeSpan Duration, TimeSpan Delay, float Sway, float Spin, float Rock, int SwayWaves)
+        RollParticle(Random random, CelebrationStyle style,
+            (byte R, byte G, byte B)[] palette, bool canPlay)
     {
         var roll = random.NextDouble();
         var kind = style switch
         {
-            CelebrationStyle.Fountain => roll < 0.20 ? ParticleKind.Star
+            CelebrationStyle.Fountain => roll < 0.20 ? ParticleKind.Diamond
+                : roll < 0.35 ? ParticleKind.Play
+                : roll < 0.60 ? ParticleKind.Ribbon
+                : roll < 0.80 ? ParticleKind.Circle : ParticleKind.Paper,
+            CelebrationStyle.FallingPetals => roll < 0.15 ? ParticleKind.Diamond
+                : roll < 0.25 ? ParticleKind.Play
+                : roll < 0.50 ? ParticleKind.Ribbon
+                : roll < 0.65 ? ParticleKind.Circle
+                : roll < 0.80 ? ParticleKind.Dot : ParticleKind.Paper,
+            _ => roll < 0.15 ? ParticleKind.Diamond
+                : roll < 0.30 ? ParticleKind.Play
                 : roll < 0.40 ? ParticleKind.Ribbon
-                : random.Next(2) == 0 ? ParticleKind.Circle : ParticleKind.Paper,
-            CelebrationStyle.FallingPetals => roll < 0.10 ? ParticleKind.Star
-                : roll < 0.35 ? ParticleKind.Ribbon
-                : roll < 0.60 ? ParticleKind.Circle
-                : roll < 0.75 ? ParticleKind.Dot : ParticleKind.Paper,
-            _ => roll < 0.15 ? ParticleKind.Star
-                : roll < 0.25 ? ParticleKind.Ribbon
-                : roll < 0.55 ? ParticleKind.Dot
+                : roll < 0.70 ? ParticleKind.Dot
                 : roll < 0.85 ? ParticleKind.Circle : ParticleKind.Paper,
         };
-        var color = kind == ParticleKind.Star ? Gold : palette[random.Next(palette.Length)];
+        // No panel to hang the glyph on (never happens with the
+        // current call sites, all Grids) — fall back to diamond.
+        if (kind == ParticleKind.Play && !canPlay)
+            kind = ParticleKind.Diamond;
+        var color = kind == ParticleKind.Diamond ? Gold : palette[random.Next(palette.Length)];
         var size = kind switch
         {
-            ParticleKind.Star => (float)(10 + random.NextDouble() * 6),
-            ParticleKind.Ribbon => (float)(28 + random.NextDouble() * 14),
-            ParticleKind.Dot => (float)(3 + random.NextDouble() * 2),
-            _ => (float)(6 + random.NextDouble() * 6),
+            ParticleKind.Diamond => (float)(9 + random.NextDouble() * 6),
+            ParticleKind.Play => (float)(12 + random.NextDouble() * 6),
+            ParticleKind.Ribbon => (float)(24 + random.NextDouble() * 24),
+            ParticleKind.Dot => (float)(2.5 + random.NextDouble() * 3),
+            ParticleKind.Circle => (float)(5 + random.NextDouble() * 9),
+            _ => (float)(6 + random.NextDouble() * 10),
         };
 
         double durationSeconds;
@@ -277,16 +338,16 @@ public static class CelebrationConfetti
         {
             case CelebrationStyle.Fountain:
                 durationSeconds = kind == ParticleKind.Ribbon
-                    ? 1.5 + random.NextDouble()
-                    : 1.2 + random.NextDouble() * 0.8;
-                delaySeconds = random.NextDouble() * 0.5;
+                    ? 1.2 + random.NextDouble()
+                    : 1.0 + random.NextDouble();
+                delaySeconds = random.NextDouble() * 0.7;
                 break;
             case CelebrationStyle.FallingPetals:
-                durationSeconds = 2.5 + random.NextDouble() * 1.5;
-                delaySeconds = random.NextDouble() * 0.6;
+                durationSeconds = 2.2 + random.NextDouble() * 1.8;
+                delaySeconds = random.NextDouble() * 0.9;
                 break;
             default:
-                durationSeconds = 4.0 + random.NextDouble();
+                durationSeconds = 3.5 + random.NextDouble() * 1.5;
                 delaySeconds = random.NextDouble() * 0.8;
                 break;
         }
@@ -298,26 +359,49 @@ public static class CelebrationConfetti
                 : (float)(10 + random.NextDouble() * 20);
         if (random.Next(2) == 0)
             sway = -sway;
-        var spin = kind switch
+        // Petals flutter side to side (two sway waves); fountain and
+        // embers drift on one arc.
+        var swayWaves = style == CelebrationStyle.FallingPetals ? 2 : 1;
+        var direction = random.NextDouble() < 0.5 ? -1f : 1f;
+        float spin;
+        float rock;
+        switch (style)
         {
-            ParticleKind.Ribbon => (float)((random.NextDouble() * 180 - 90) * Math.PI / 180),
-            ParticleKind.Dot => 0f,
-            _ => (float)((random.NextDouble() < 0.5 ? -1 : 1) * (360 + random.NextDouble() * 360) * Math.PI / 180),
-        };
+            case CelebrationStyle.Fountain:
+                // Energetic burst: full tumble; ribbons twist 2–3 turns.
+                spin = kind == ParticleKind.Ribbon
+                    ? direction * (720 + (float)random.NextDouble() * 360) * MathF.PI / 180
+                    : kind == ParticleKind.Dot ? 0f
+                    : direction * (360 + (float)random.NextDouble() * 360) * MathF.PI / 180;
+                rock = 0f;
+                break;
+            case CelebrationStyle.FallingPetals:
+                // Flutter, not propeller: gentle rock; ribbons twist.
+                spin = kind == ParticleKind.Ribbon
+                    ? direction * (720 + (float)random.NextDouble() * 360) * MathF.PI / 180 : 0f;
+                rock = kind == ParticleKind.Dot ? 0f
+                    : (25 + (float)random.NextDouble() * 20) * MathF.PI / 180;
+                break;
+            default:
+                // Slow dreamy rise: barely any turn; ribbons twist slowly.
+                spin = kind == ParticleKind.Ribbon
+                    ? direction * (360 + (float)random.NextDouble() * 360) * MathF.PI / 180 : 0f;
+                rock = kind == ParticleKind.Dot ? 0f
+                    : (10 + (float)random.NextDouble() * 10) * MathF.PI / 180;
+                break;
+        }
         return (kind, color, size,
             TimeSpan.FromSeconds(durationSeconds), TimeSpan.FromSeconds(delaySeconds),
-            sway, spin);
+            sway, spin, rock, swayWaves);
     }
 
     // One particle's pieces: SpriteVisuals cut to shape by a
     // CompositionGeometricClip (Microsoft Learn: Compositor.
     // CreateGeometricClip(CompositionGeometry), Visual.Clip). The
-    // star is two crossed rounded bars — the #312 design already
-    // used a cross (no path geometry without Win2D), so the cross
-    // is reproduced here, not redesigned. Each piece carries its
-    // offset from the particle origin, so the flight animation can
-    // shift it into place and the two bars of a star move as one.
-    private static IReadOnlyList<(SpriteVisual Visual, Vector3 Offset)> CreateClipped(
+    // diamond is a square with softened corners, tumbled from 45°.
+    // Each piece carries its offset from the particle origin, so the
+    // flight animation can shift it into place.
+    private static IReadOnlyList<(Visual Visual, Vector3 Offset)> CreateClipped(
         Compositor compositor, Random random, ParticleKind kind,
         (byte R, byte G, byte B) color, float size)
     {
@@ -334,23 +418,18 @@ public static class CelebrationConfetti
                 ellipse.Radius = new Vector2(radius, radius);
                 circle.Clip = compositor.CreateGeometricClip(ellipse);
                 return [(circle, Vector3.Zero)];
-            case ParticleKind.Star:
-                // Gold 4-point sparkle as two crossed rounded bars.
-                var t = size * 0.3f;
-                var barV = NewClipped(compositor, brush, new Vector2(t, size));
-                var roundedV = compositor.CreateRoundedRectangleGeometry();
-                roundedV.Size = new Vector2(t, size);
-                roundedV.CornerRadius = new Vector2(t / 2, t / 2);
-                barV.Clip = compositor.CreateGeometricClip(roundedV);
-                var barH = NewClipped(compositor, brush, new Vector2(size, t));
-                var roundedH = compositor.CreateRoundedRectangleGeometry();
-                roundedH.Size = new Vector2(size, t);
-                roundedH.CornerRadius = new Vector2(t / 2, t / 2);
-                barH.Clip = compositor.CreateGeometricClip(roundedH);
-                return [(barV, new Vector3((size - t) / 2, 0, 0)),
-                        (barH, new Vector3(0, (size - t) / 2, 0))];
+            case ParticleKind.Diamond:
+                // Gold quadrilateral: a square with softened corners.
+                var diamond = NewClipped(compositor, brush, new Vector2(size, size));
+                var square = compositor.CreateRoundedRectangleGeometry();
+                square.Size = new Vector2(size, size);
+                var corner = size * 0.2f;
+                square.CornerRadius = new Vector2(corner, corner);
+                diamond.Clip = compositor.CreateGeometricClip(square);
+                return [(diamond, Vector3.Zero)];
             case ParticleKind.Ribbon:
-                // Long fluttering streamer: thin capsule.
+                // Long fluttering streamer: thin capsule. The twist
+                // (Y-axis spin) is set on the visual in CreateParticle.
                 var w = 3.5f;
                 var ribbon = NewClipped(compositor, brush, new Vector2(w, size));
                 var strip = compositor.CreateRoundedRectangleGeometry();
@@ -372,6 +451,43 @@ public static class CelebrationConfetti
         }
     }
 
+    // Play triangle as a XAML glyph, not a drawn shape: a true filled
+    // triangle needs CompositionPath, whose only constructor takes
+    // IGeometrySource2D — implemented only by Win2D CanvasGeometry, a
+    // new package. The Segoe MDL2 Assets Play glyph (E768, Microsoft
+    // Learn, already used as FontIcon in this repo) is a filled
+    // right-pointing triangle, so the particle is a FontIcon hung on
+    // the host panel; its element visual rides the same Composition
+    // animations as the SpriteVisuals. The icon sits top-left of the
+    // host (Left/Top, sized to content) and the Offset animation
+    // positions it, exactly like a SpriteVisual's Offset.
+    private static IReadOnlyList<(Visual Visual, Vector3 Offset)> CreatePlayGlyph(
+        Panel hostPanel, List<FontIcon> glyphs,
+        (byte R, byte G, byte B) color, float size)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = "\uE768",
+            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets"),
+            FontSize = size,
+            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B)),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+        };
+        hostPanel.Children.Add(icon);
+        glyphs.Add(icon);
+        icon.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var measured = icon.DesiredSize;
+        var visual = ElementCompositionPreview.GetElementVisual(icon);
+        var half = measured.Width > 0 && measured.Height > 0
+            ? new Vector3((float)measured.Width / 2, (float)measured.Height / 2, 0)
+            : new Vector3(size / 2, size / 2, 0);
+        visual.CenterPoint = half;
+        visual.RotationAxis = new Vector3(0, 0, 1);
+        return [(visual, Vector3.Zero)];
+    }
+
     // Plain colored SpriteVisual, centered for an in-place tumble.
     private static SpriteVisual NewClipped(
         Compositor compositor, CompositionColorBrush brush, Vector2 size)
@@ -385,17 +501,20 @@ public static class CelebrationConfetti
     }
 
     // Flight + sway in one Offset animation: the sway is the lateral
-    // offset at each sampled keyframe — sway * sin(pi * t), zero at
-    // both ends, widest mid-flight (mac sway is a sine on x). Sample
-    // times are the path's own keyframe times plus quarter points, so
-    // the apex timing survives and the sine reads smooth. The easing
-    // of a path keyframe is kept on its own sample. The offset shifts
-    // the whole flight so a piece starts at its place inside the
-    // particle (the star's second bar); the sway is the same for
-    // every piece of one particle.
+    // offset at each sampled keyframe — sway * sin(waves * pi * t),
+    // zero at both ends (one arc for fountain/embers, an S flutter
+    // for petals). Sample times are the path's own keyframe times
+    // plus quarter points, so the apex timing survives and the sine
+    // reads smooth. The easing of a path segment is kept on every
+    // sample inside that segment (see EaseForSegment): before, only
+    // the path's own keyframes carried an ease, so the fall/rise ran
+    // linear for 75% then jumped speed at the end — the hop/crawl
+    // Manh saw in #325. The offset shifts the whole flight so a
+    // piece starts at its place inside the particle; the sway is the
+    // same for every piece of one particle.
     private static Vector3KeyFrameAnimation FlightWithSway(
         Compositor compositor,
-        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float sway, Vector3 offset)
+        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float sway, Vector3 offset, int swayWaves)
     {
         var animation = compositor.CreateVector3KeyFrameAnimation();
         var times = new List<float> { 0f, 0.25f, 0.5f, 0.75f, 1f };
@@ -408,14 +527,30 @@ public static class CelebrationConfetti
         foreach (var t in times)
         {
             var position = PositionAt(keys, t) + offset;
-            position.X += sway * MathF.Sin(MathF.PI * t);
-            var ease = Array.Find(keys, k => k.Time == t).Ease;
+            position.X += sway * MathF.Sin(swayWaves * MathF.PI * t);
+            var ease = EaseForSegment(keys, t);
             if (ease is null)
                 animation.InsertKeyFrame(t, position);
             else
                 animation.InsertKeyFrame(t, position, ease);
         }
         return animation;
+    }
+
+    // The easing of the path segment ending at time t: a keyframe's
+    // easing shapes the interpolation INTO that keyframe, so every
+    // sample inside a segment carries the segment's ease — the fall
+    // accelerates the whole way down, the rise decelerates the whole
+    // way up, instead of running linear and jumping at the end.
+    private static CompositionEasingFunction? EaseForSegment(
+        (float Time, Vector3 Position, CompositionEasingFunction? Ease)[] keys, float t)
+    {
+        foreach (var (time, _, ease) in keys)
+        {
+            if (time >= t && time > 0f)
+                return ease;
+        }
+        return null;
     }
 
     // Linear interpolation between the path's keyframes at time t.
