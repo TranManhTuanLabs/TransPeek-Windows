@@ -18,6 +18,12 @@
 // + sway ride one Offset animation (the sway is the lateral offset
 // at the sampled keyframes), spin and fade ride the visual itself,
 // exactly like #308's SpriteVisual.
+// Diagnostic (Manh test #321: still nothing after flattening):
+// this build draws HALF the burst as plain #308-style rectangles
+// (SpriteVisual + solid ColorBrush, proven to render) and half as
+// the current ShapeVisual shapes — same rolls, same flight, same
+// fade and tumble, so only the visual type differs. The log line
+// "diag rects=N shapes=N" records the split for the next test.
 // No Lottie (Manh 2026-12-03): particles are Composition ShapeVisuals
 // (API names verified on Microsoft Learn before writing), animated by
 // the compositor at 60 FPS independent of the UI thread. The layer
@@ -108,8 +114,20 @@ public static class CelebrationConfetti
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
             var random = Random.Shared;
             var palette = style == CelebrationStyle.Fountain ? NewPalette : ClassicPalette;
+            // Diagnostic: alternate rectangles and shapes, and count
+            // each half, so the next test's log tells which type drew.
+            var rects = 0;
+            var shapes = 0;
             for (var i = 0; i < ParticleCount; i++)
-                container.Children.InsertAtTop(CreateParticle(compositor, random, style, palette, width, height));
+            {
+                var rect = i % 2 == 0;
+                if (rect)
+                    rects++;
+                else
+                    shapes++;
+                container.Children.InsertAtTop(CreateParticle(compositor, random, style, palette, width, height, rect));
+            }
+            CelebrationLog.Line($"diag rects={rects} shapes={shapes}");
             ElementCompositionPreview.SetElementChildVisual(host, container);
             CelebrationLog.Line("show attached");
             batch.End();
@@ -161,16 +179,21 @@ public static class CelebrationConfetti
     // adds a tiny dot for the ember style.
     private enum ParticleKind { Circle, Paper, Star, Ribbon, Dot }
 
-    // One particle: a single ShapeVisual — it rides the flight
-    // path (with the sway baked in as the lateral offset at the
-    // sampled keyframes) and fades, and tumbles in place, so the
-    // motion stays floaty without a second visual.
-    private static ShapeVisual CreateParticle(
+    // One particle: a ShapeVisual shape — or, diagnostic, a plain
+    // SpriteVisual rectangle. It rides the flight path (with the
+    // sway baked in as the lateral offset at the sampled keyframes)
+    // and fades, and tumbles in place, so the motion stays floaty
+    // without a second visual.
+    private static Visual CreateParticle(
         Compositor compositor, Random random, CelebrationStyle style,
-        (byte R, byte G, byte B)[] palette, double width, double height)
+        (byte R, byte G, byte B)[] palette, double width, double height, bool rect)
     {
         var (kind, color, size, duration, delay, sway, spin) = RollParticle(random, style, palette);
-        var visual = CreateShape(compositor, random, kind, color, size);
+        // Diagnostic: rects are #308-style SpriteVisuals, shapes are
+        // the current ShapeVisuals — same roll, same animations.
+        Visual visual = rect
+            ? CreateRect(compositor, random, color, size)
+            : CreateShape(compositor, random, kind, color, size);
 
         var (start, keys) = style switch
         {
@@ -275,6 +298,24 @@ public static class CelebrationConfetti
         return (kind, color, size,
             TimeSpan.FromSeconds(durationSeconds), TimeSpan.FromSeconds(delaySeconds),
             sway, spin);
+    }
+
+    // Plain #308-style rectangle: SpriteVisual + solid ColorBrush.
+    // Same proportions as the paper piece, so the two halves of
+    // the burst differ only in visual type, not in size.
+    private static SpriteVisual CreateRect(
+        Compositor compositor, Random random,
+        (byte R, byte G, byte B) color, float size)
+    {
+        var brush = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, color.R, color.G, color.B));
+        var visual = compositor.CreateSpriteVisual();
+        var w = size;
+        var h = size * (0.7f + (float)random.NextDouble() * 0.3f);
+        visual.Size = new Vector2(w, h);
+        visual.Brush = brush;
+        visual.CenterPoint = new Vector3(w / 2, h / 2, 0);
+        visual.RotationAxis = new Vector3(0, 0, 1);
+        return visual;
     }
 
     // One shape visual, drawn around its own center so the tumble
