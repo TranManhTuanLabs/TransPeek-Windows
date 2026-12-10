@@ -1,15 +1,23 @@
 // Spike overlay window (bước 0): draws the probed word frames over the app being
 // read. Transparent + click-through + never takes focus, on top of the trigger
-// icon's TransparentWindow recipe: the recipe alone gives transparency, the
-// WS_EX_LAYERED + WS_EX_TRANSPARENT pair is what lets mouse clicks fall
-// through to the app below (Microsoft Learn, "Layered Windows": hit-testing
-// a layered window follows its shape and alpha, but with WS_EX_TRANSPARENT
-// the shape is ignored and mouse events pass to the windows underneath —
-// TRANSPARENT alone, build #310, left clicks stuck on the overlay). The
-// window is sized to the paragraph area only (build #314): with blur-behind
-// back on, a full-monitor window veils the whole screen (#311) — a
-// paragraph-sized one only veils the text being read. The frames are
-// drawn in DIPs, converted from the probe's physical pixels.
+// icon's TransparentWindow recipe — but WITHOUT blur-behind and WITHOUT
+// WS_EX_LAYERED (build #318). The recipe alone gives transparency; blur
+// on Win8+ produces no blur effect at all (Microsoft Learn, DWM Blur
+// Behind Overview) — it only makes DWM honour the window's alpha, and
+// that composition path veils the backdrop grey (#311/#314/#316: the
+// paragraph area stayed grey-tinted). LAYERED forces CPU composition, so
+// the WinUI swap chain never paints into it (Kenny Kerr, Microsoft
+// Learn: layered windows are processed by the CPU; DirectX is "left out
+// in the cold") — that is why #313 (blur off + LAYERED) went opaque
+// black: only the black-cleared GDI surface showed. Without both, the
+// swap chain composites normally through the transparent system backdrop.
+// Click-through now comes from WM_NCHITTEST → HTTRANSPARENT in the
+// TransparentWindow subclass (same-thread per the Learn doc — whether
+// clicks reach Word/Chrome in other processes is test #1 for this
+// build; the fallback is WS_EX_LAYERED + WS_EX_TRANSPARENT, which #311
+// verified by hand). The window is sized to the paragraph area only
+// (build #314). The frames are drawn in DIPs, converted from the probe's
+// physical pixels.
 
 using System.Drawing;
 using Microsoft.UI.Xaml;
@@ -40,63 +48,145 @@ public sealed partial class OnPageHighlightOverlay : Window
         }
     }
 
-    // Transparent + click-through: the icon's 6-step recipe in full
-    // (blur-behind back on — without it the window renders as an
-    // opaque black box, build #313; the glass only veils the
-    // paragraph-sized window now, not the whole monitor), then the
-    // WS_EX_LAYERED + WS_EX_TRANSPARENT bits on top (the documented
-    // click-through pair — see the file header). The applied bits are read
-    // back and logged, so the spike can tell whether the style stuck.
+    // Transparent + click-through, no blur, no LAYERED (build #318):
+    // the icon's recipe minus the blur step (which veils the backdrop
+    // grey on Win11 — no blur effect, only alpha-honouring, per
+    // Microsoft Learn) and minus the LAYERED bit (which hides the swap
+    // chain — #313's black box). Click-through comes from WM_NCHITTEST
+    // → HTTRANSPARENT in the TransparentWindow subclass; the applied
+    // bits are read back and logged, so the spike can tell whether the
+    // style stuck. If clicks stick on the overlay in the test, revert
+    // to blur + LAYERED (build #316) and try region-limited blur under
+    // the highlight strip instead.
     private void ApplyClickThroughTransparency()
     {
         if (_transparentApplied)
             return;
-        // Blur-behind restored (build #314): skipping it made the
-        // window opaque black on Word (#313) — the recipe needs all
-        // six steps; the window is paragraph-sized now, so the glass
-        // darkening stays over the text being read.
-        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: true))
+        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: false, hitTestTransparent: true))
         {
             OnPageSpikeLog.AppendLine("[Overlay] MakeTransparent failed");
             return;
         }
         var hwnd = WindowNative.GetWindowHandle(this);
-        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
-        exStyle |= (long)(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_LAYERED);
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
-        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
-            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         var applied = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         _transparentApplied = true;
-        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=True");
+        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied=True layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=False hittst=True");
     }
 
     // Draw the probed word frames in a window sized to the paragraph
     // area (physical pixels). First word (the word-start anchor) is drawn stronger; the rest use the
     // reader word highlight fill (#5666F0, alpha 0.30). Frames are
-    // positioned relative to the window's own origin.
-    public void ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle windowBounds)
+    // positioned relative to the window's own origin. Returns how many
+    // continuous strips were drawn (for the log).
+    //
+    // Words on the same line are merged into ONE strip (build #318):
+    // separate chips left the gaps between words showing the tinted
+    // background, which read as divider lines. A strip spans from the
+    // first word's left edge to the last word's right edge on that line,
+    // so the highlight reads as one continuous band; the anchor word is
+    // drawn on top of its strip with the stronger alpha. Same probe
+    // frames, same fill colour — only the drawing changes.
+    public int ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle windowBounds)
     {
         var scale = WindowHelpers.DpiScale(this);
         WindowHelpers.MoveAndResize(this, windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height);
         FrameCanvas.Children.Clear();
+        // Word rects in DIPs, relative to the window origin.
+        var dips = new List<(double Left, double Top, double Right, double Bottom)>();
+        var anchor = (Left: 0.0, Top: 0.0, Right: 0.0, Bottom: 0.0);
+        var hasAnchor = false;
         for (var i = 0; i < frames.Count; i++)
         {
             var frame = frames[i];
             if (frame.Rect.IsEmpty)
                 continue;
-            var border = new Border
+            var rect = (
+                Left: (frame.Rect.X - windowBounds.X) / scale,
+                Top: (frame.Rect.Y - windowBounds.Y) / scale,
+                Right: (frame.Rect.Right - windowBounds.X) / scale,
+                Bottom: (frame.Rect.Bottom - windowBounds.Y) / scale);
+            dips.Add(rect);
+            if (i == 0)
             {
-                Background = new SolidColorBrush(Color.FromArgb(i == 0 ? (byte)0x73 : (byte)0x4D, 0x56, 0x66, 0xF0)),
-                Width = Math.Max(1, frame.Rect.Width / scale),
-                Height = Math.Max(1, frame.Rect.Height / scale),
-            };
-            Canvas.SetLeft(border, (frame.Rect.X - windowBounds.X) / scale);
-            Canvas.SetTop(border, (frame.Rect.Y - windowBounds.Y) / scale);
-            FrameCanvas.Children.Add(border);
+                anchor = rect;
+                hasAnchor = true;
+            }
         }
+        var strips = MergeLineStrips(dips);
+        foreach (var strip in strips)
+            AddStrip(strip, 0x4D);
+        // Anchor word on top of its strip, stronger (it composites over
+        // the strip fill, so it ends up darker than the old single-chip
+        // 0x73 — still the visibly strongest word, which is the point).
+        if (hasAnchor)
+            AddStrip(anchor, 0x73);
         WindowHelpers.ShowWithoutActivation(this);
+        return strips.Count;
+    }
+
+    // One filled rectangle for a strip (or the anchor word).
+    private void AddStrip((double Left, double Top, double Right, double Bottom) rect, byte alpha)
+    {
+        var border = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(alpha, 0x56, 0x66, 0xF0)),
+            Width = Math.Max(1, rect.Right - rect.Left),
+            Height = Math.Max(1, rect.Bottom - rect.Top),
+        };
+        Canvas.SetLeft(border, rect.Left);
+        Canvas.SetTop(border, rect.Top);
+        FrameCanvas.Children.Add(border);
+    }
+
+    // Group word rects by text line, then merge neighbours on a line
+    // into continuous strips. A frame joins the current line when its top
+    // is within a third of its own height of the line's top (UIA word
+    // tops on one line differ by a few DIPs for ascenders/descenders,
+    // far less than a line gap). Two neighbours merge when the gap
+    // between them is at most half a line height — a normal word space
+    // is ~0.2 line heights, so this covers spaces plus probe jitter
+    // without bridging a real break (indent, column gap).
+    private static List<(double Left, double Top, double Right, double Bottom)> MergeLineStrips(
+        List<(double Left, double Top, double Right, double Bottom)> dips)
+    {
+        var sorted = dips.OrderBy(r => r.Top).ThenBy(r => r.Left).ToList();
+        var strips = new List<(double Left, double Top, double Right, double Bottom)>();
+        var lineTop = double.NaN;
+        var lineHeight = 0.0;
+        var strip = (Left: 0.0, Top: 0.0, Right: 0.0, Bottom: 0.0);
+        var hasStrip = false;
+        foreach (var rect in sorted)
+        {
+            var height = rect.Bottom - rect.Top;
+            if (!hasStrip || Math.Abs(rect.Top - lineTop) > Math.Max(3.0, 0.3 * height))
+            {
+                if (hasStrip)
+                    strips.Add(strip);
+                lineTop = rect.Top;
+                lineHeight = height;
+                strip = rect;
+                hasStrip = true;
+                continue;
+            }
+            lineHeight = Math.Max(lineHeight, height);
+            // Same line: merge when the gap is a word space, not a break.
+            if (rect.Left - strip.Right <= 0.5 * lineHeight)
+            {
+                strip = (
+                    Math.Min(strip.Left, rect.Left),
+                    Math.Min(strip.Top, rect.Top),
+                    Math.Max(strip.Right, rect.Right),
+                    Math.Max(strip.Bottom, rect.Bottom));
+            }
+            else
+            {
+                strips.Add(strip);
+                strip = rect;
+            }
+        }
+        if (hasStrip)
+            strips.Add(strip);
+        return strips;
     }
 
     // Hide the overlay and drop its frames (session ended).

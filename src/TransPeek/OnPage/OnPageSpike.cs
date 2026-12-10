@@ -94,8 +94,8 @@ public sealed class OnPageSpike
             // the whole screen (#311); a paragraph-sized one only
             // veils the text being read.
             var windowRect = WindowRectFor(result, monitor);
-            _overlay.ShowFrames(result.Words, windowRect);
-            OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
+            var strips = _overlay.ShowFrames(result.Words, windowRect);
+            OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} strips={strips} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
         }
         catch (Exception ex)
         {

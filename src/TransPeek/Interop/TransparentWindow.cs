@@ -38,10 +38,18 @@
 // Only the trigger icon uses the full transparent setup (it is the only
 // window that must be a bare circle) — and the on-page overlay, again:
 // it went without step 4 (blur) in build #313 and rendered as an
-// opaque black box on Word, so blur is back on (build #314); the
-// overlay window is paragraph-sized, so the glass only veils the
-// text being read instead of the whole monitor. The panel tried stripping its
-// frame bits too (che-loa fix 2026-11-23) but went back to its frame
+// opaque black box on Word. That black box is now attributed to the
+// LAYERED bit, not the missing blur (build #318): a layered window is
+// CPU-composited from its GDI surface, so the WinUI swap chain never
+// paints into it (Kenny Kerr, Microsoft Learn: layered windows are
+// processed by the CPU; DirectX is "left out in the cold") — with blur
+// off + LAYERED on, only the black-cleared GDI surface showed. With blur
+// on, DWM composites the swap chain but the composition veils the
+// backdrop grey (#311/#314/#316). So the overlay now skips BOTH blur and
+// LAYERED (build #318) and takes click-through from WM_NCHITTEST →
+// HTTRANSPARENT instead; the swap chain composites normally through the
+// transparent system backdrop. The panel tried stripping its frame bits
+// too (che-loa fix 2026-11-23) but went back to its frame
 // (Manh 2026-11-23: only 2 px recovered, rounded corners / shadow /
 // sharp pin lost) — the frame is now carried in the panel's
 // minimum-height formula instead. The toast keeps the normal window
@@ -72,6 +80,11 @@ internal static class TransparentWindow
     {
         public IntPtr Brush;
         public NativeMethods.WindowSubclassProc? Proc;
+        // Click-through via hit-testing instead of WS_EX_LAYERED (on-page
+        // overlay only, build #318): the subclass answers WM_NCHITTEST
+        // with HTTRANSPARENT so mouse input falls to the window below.
+        // Per-HWND, so the icon/indicator/panel keep their own behaviour.
+        public bool HitTestTransparent;
     }
 
     private static readonly Dictionary<IntPtr, State> _states = new();
@@ -81,10 +94,16 @@ internal static class TransparentWindow
     /// with no frame, outline or shadow. Idempotent per HWND — a second
     /// call for the same window is a no-op. Returns false when the
     /// window has no handle yet (the caller may retry on Loaded).
-    /// enableBlurBehind=false skips the DWM blur step — tried for the
-    /// overlay in build #313, which rendered as an opaque black box,
-    /// so every caller passes true for now.</summary>
-    public static bool MakeTransparent(Window window, bool enableBlurBehind = true)
+    /// enableBlurBehind=false skips the DWM blur step: the overlay
+    /// skips it (build #318) because on Win8+ the call produces no blur
+    /// effect at all (Microsoft Learn, DWM Blur Behind Overview) — it
+    /// only makes DWM honour the window's alpha, and that composition
+    /// path veils the backdrop grey (#311/#314/#316). The #313 black box
+    /// (blur off + LAYERED) was the LAYERED bit, not the missing blur.
+    /// hitTestTransparent=true makes the subclass answer WM_NCHITTEST
+    /// with HTTRANSPARENT (overlay only — it takes click-through without
+    /// WS_EX_LAYERED); the icon/indicator keep the defaults.</summary>
+    public static bool MakeTransparent(Window window, bool enableBlurBehind = true, bool hitTestTransparent = false)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         if (hwnd == IntPtr.Zero)
@@ -121,9 +140,13 @@ internal static class TransparentWindow
             // 4. DWM alpha composition over the whole client area —
             // without it the window renders as an opaque box (the
             // overlay tried skipping it in build #313 and went black
-            // on Word). The glass darkens the backdrop a little; the
-            // overlay window is paragraph-sized now, so the veil only
-            // covers the text being read.
+            // on Word — but that build also had WS_EX_LAYERED on, and
+            // the layered CPU path is what hid the swap chain; see the
+            // file header). On Win8+ this call produces NO blur effect
+            // (Microsoft Learn, DWM Blur Behind Overview) — it only
+            // makes DWM honour the window's alpha, and the composition
+            // veils the backdrop grey, so the overlay skips it
+            // (build #318) and takes transparency from steps 5+6 alone.
             if (enableBlurBehind)
             {
                 var blurBehind = new NativeMethods.DWM_BLURBEHIND
@@ -149,7 +172,7 @@ internal static class TransparentWindow
             var proc = new NativeMethods.WindowSubclassProc(TransparentWindowProc);
             lock (_states)
             {
-                _states[hwnd] = new State { Brush = brush, Proc = proc };
+                _states[hwnd] = new State { Brush = brush, Proc = proc, HitTestTransparent = hitTestTransparent };
             }
             NativeMethods.SetWindowSubclass(hwnd, proc, BackgroundSubclassId, UIntPtr.Zero);
             var hdc = NativeMethods.GetDC(hwnd);
@@ -173,6 +196,22 @@ internal static class TransparentWindow
     private static IntPtr TransparentWindowProc(
         IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr subclassId, UIntPtr referenceData)
     {
+        // Hit-test click-through (overlay only, build #318): the window
+        // reports itself transparent, so the hit test falls to the window
+        // below instead of the overlay swallowing the click. Documented
+        // to pass to windows in the same thread (Microsoft Learn,
+        // WM_NCHITTEST) — cross-process pass-through is what this build
+        // tests; the fallback is WS_EX_LAYERED + WS_EX_TRANSPARENT.
+        if (message == NativeMethods.WM_NCHITTEST)
+        {
+            bool hitTestTransparent;
+            lock (_states)
+            {
+                hitTestTransparent = _states.TryGetValue(hwnd, out var s) && s.HitTestTransparent;
+            }
+            if (hitTestTransparent)
+                return new IntPtr(NativeMethods.HTTRANSPARENT);
+        }
         if (message == NativeMethods.WM_ERASEBKGND)
         {
             IntPtr brush;
