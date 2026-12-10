@@ -43,6 +43,17 @@ public sealed class OnPageHighlightSession
     // is drawn at the new window position. The next RealignProbe
     // restores it.
     private bool _framesValid = true;
+    // Word-layer off reason (this round): "" while drawing, the guard
+    // reason otherwise. Logged once per transition, so a word layer
+    // that dies mid-session leaves a trace (company log #349: the
+    // layer died after the log ended with no trace — UpdateHighlight
+    // returned silently on its guards).
+    private string _lastGuardReason = "";
+    // Whether the pointer-past-probe line was already written for
+    // the current out-of-range stretch (this round): the probe caps
+    // at 60 words and shifts after a scroll, so the pointer can run
+    // past the probed words — one line per stretch, not per tick.
+    private bool _pointerPastProbeLogged;
     // The timer's pace in words per minute at the current speech
     // rate, and whether it is waiting at the segment end (both for
     // the drift logs below — the next log round calibrates the base
@@ -84,6 +95,8 @@ public sealed class OnPageHighlightSession
         _wordIndex = 0;
         _sentenceIndex = -1;
         _lastLoggedSentence = -1;
+        _lastGuardReason = "";
+        _pointerPastProbeLogged = false;
         _segmentEnd = int.MaxValue;
         _started = true;
         _framesValid = true;
@@ -167,6 +180,8 @@ public sealed class OnPageHighlightSession
         _probe = probe;
         _probeOffset = probeOffset;
         _framesValid = true;
+        _lastGuardReason = "";
+        _pointerPastProbeLogged = false;
         _sentenceIndex = _map.SentenceIndexForWord(_wordIndex);
         // The restore is logged with the pointer, so the next log
         // round can prove the word layer came back after a scroll
@@ -189,6 +204,10 @@ public sealed class OnPageHighlightSession
         if (_framesValid)
             OnPageSpikeLog.AppendLine("[Spike] highlight word layer off (block only)");
         _framesValid = false;
+        // The guard log must not repeat this transition: record the
+        // reason silently (this round) — UpdateHighlight's guard
+        // would otherwise log "frames invalid" right after this line.
+        _lastGuardReason = "frames invalid";
         _overlay.UpdateHighlight(new HighlightFrame([], Rectangle.Empty, Rectangle.Empty, Rectangle.Empty));
     }
 
@@ -225,6 +244,8 @@ public sealed class OnPageHighlightSession
     {
         _started = false;
         _framesValid = true;
+        _lastGuardReason = "";
+        _pointerPastProbeLogged = false;
         _timer.Stop();
         _map = null;
         _probe = null;
@@ -326,6 +347,23 @@ public sealed class OnPageHighlightSession
         UpdateHighlight();
     }
 
+    // Why the word layer is off (this round), "" while drawing: one
+    // reason per guard, so the transition log names the cause.
+    private string GuardReason()
+    {
+        if (!_started)
+            return "not started";
+        if (_map is null)
+            return "no map";
+        if (_probe is null)
+            return "no probe";
+        if (_sentenceIndex < 0)
+            return "no sentence";
+        if (!_framesValid)
+            return "frames invalid";
+        return "";
+    }
+
     // Draw the current sentence + word + cluster + vertical bar from
     // the pointer. The sentence's frames are the probed word frames
     // in its range (shifted by the alignment offset); the probe caps
@@ -337,9 +375,40 @@ public sealed class OnPageHighlightSession
     // single-word frame.
     private void UpdateHighlight()
     {
-        if (!_started || _map is null || _probe is null || _sentenceIndex < 0 || !_framesValid)
+        // Guard reason (this round): one line per transition into a
+        // stopped word layer, so the next log round can prove whether
+        // the layer died — and why — instead of going silent
+        // (company log #349: the layer died after the log ended, no
+        // trace). A return to drawing logs nothing (the "realigned"
+        // line already proves the restore).
+        var reason = GuardReason();
+        if (reason != _lastGuardReason)
+        {
+            _lastGuardReason = reason;
+            if (reason.Length > 0)
+                OnPageSpikeLog.AppendLine($"[Spike] highlight word layer off ({reason})");
+        }
+        if (reason.Length > 0)
             return;
-        var range = _map.SentenceRange(_sentenceIndex);
+        // Pointer past the probed words (this round): one line per
+        // stretch — the probe caps at 60 words, or shifted after a
+        // scroll, so the pointer can run past the probed words and
+        // the word frame goes missing while the sentence fill still
+        // draws.
+        var probeIndex = _probeOffset + _wordIndex;
+        if (probeIndex < 0 || probeIndex >= _probe!.Words.Count)
+        {
+            if (!_pointerPastProbeLogged)
+            {
+                _pointerPastProbeLogged = true;
+                OnPageSpikeLog.AppendLine($"[Spike] highlight word pointer outside probe words word={_wordIndex} probeOffset={_probeOffset} probeWords={_probe.Words.Count}");
+            }
+        }
+        else
+        {
+            _pointerPastProbeLogged = false;
+        }
+        var range = _map!.SentenceRange(_sentenceIndex);
         var sentenceFrames = FramesForRange(range);
         var sentenceRect = UnionOfFrames(sentenceFrames);
         // Bước 3: the word fill follows the timer pointer, and the
