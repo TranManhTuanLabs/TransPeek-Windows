@@ -11,6 +11,7 @@
 
 using System.Drawing;
 using Microsoft.UI.Xaml;
+using TransPeek.Core.ContinuousListen;
 using TransPeek.Core.FastRead;
 
 namespace TransPeek.OnPage;
@@ -33,6 +34,15 @@ public sealed class OnPageHighlightSession
     private bool _hasPendingBoundary;
     private int _sentenceIndex = -1;
     private bool _started;
+    // The paragraph's sentence clusters (bước 3): the group of
+    // sentences around the current one, for the cluster fill and the
+    // Line-follows-Paragraph bar. Computed once per paragraph.
+    private IReadOnlyList<TokenRange>? _clusters;
+
+    // Which unit the vertical bar follows — "Sentence" (default),
+    // "Paragraph" (its cluster) or "Block" (step 5 binds it to
+    // Settings; the session only reads it at draw time).
+    public string LineFollows { get; set; } = "Sentence";
 
     public OnPageHighlightSession(OnPageHighlightOverlay overlay)
     {
@@ -48,6 +58,9 @@ public sealed class OnPageHighlightSession
     {
         _map = RsvpEngine.BuildTokenMap(spokenText, App.Settings.RsvpWpm, 1);
         _probe = probe;
+        // Bước 3: the paragraph's sentence clusters (for the cluster
+        // fill and the Line-follows-Paragraph bar).
+        _clusters = SentenceClusters.ClusterRanges(spokenText, _map);
         _probeOffset = FindProbeOffset(_map.Words, probe.Words);
         _wordIndex = 0;
         _sentenceIndex = -1;
@@ -99,6 +112,7 @@ public sealed class OnPageHighlightSession
         _timer.Stop();
         _map = null;
         _probe = null;
+        _clusters = null;
         _sentenceIndex = -1;
         _segmentEnd = int.MaxValue;
         _hasPendingBoundary = false;
@@ -126,9 +140,10 @@ public sealed class OnPageHighlightSession
 
     // One tick: advance one word, unless the pointer already sits at
     // the segment end — then wait here until the next segment starts
-    // (its boundary moves the end on). The sentence fill only moves
-    // when the pointer crosses into a new sentence.
-    private void OnTick()
+    // (its boundary moves the end on). The word fill + underline
+    // follow the pointer, so redraw on every tick (bước 3); the
+    // sentence index is the sentence holding the new word.
+    private void OnTick(object? sender, object e)
     {
         if (!_started || _map is null)
             return;
@@ -136,44 +151,142 @@ public sealed class OnPageHighlightSession
             return;
         _wordIndex++;
         var sentence = _map.SentenceIndexForWord(_wordIndex);
-        if (sentence == _sentenceIndex)
-            return;
-        _sentenceIndex = sentence;
+        if (sentence != _sentenceIndex)
+            _sentenceIndex = sentence;
         UpdateHighlight();
     }
 
-    // Draw the current sentence + its first word from the pointer.
-    // The sentence's frames are the probed word frames in its range
-    // (shifted by the alignment offset); the probe caps at 60 words,
-    // so a sentence past the probed words has no frames — the block
-    // fill stays, the sentence fill just does not move. The current
-    // word (step 2: the sentence's first word, the reader's rule) is
-    // skipped when its frame is degraded — the sentence fill still
-    // shows, the word just has no single-word frame.
+    // Draw the current sentence + word + cluster + vertical bar from
+    // the pointer. The sentence's frames are the probed word frames
+    // in its range (shifted by the alignment offset); the probe caps
+    // at 60 words, so a sentence past the probed words has no frames
+    // — the overlay then clears the sentence/word fill and only the
+    // block fill + line stay. The current word (bước 3: the pointer's
+    // word, one word per tick) is skipped when its frame is degraded
+    // — the sentence fill still shows, the word just has no
+    // single-word frame.
     private void UpdateHighlight()
     {
         if (!_started || _map is null || _probe is null || _sentenceIndex < 0)
             return;
         var range = _map.SentenceRange(_sentenceIndex);
+        var sentenceFrames = FramesForRange(range);
+        var sentenceRect = UnionOfFrames(sentenceFrames);
+        // Bước 3: the word fill follows the timer pointer, and the
+        // cluster fill is the group of sentences around the current
+        // one (only when the paragraph holds more than one cluster).
+        var wordRect = WordRectFor(_wordIndex);
+        var clusterRect = ClusterRectFor(range);
+        var lineRect = FollowedLineRect(sentenceRect, clusterRect);
+        _overlay.UpdateHighlight(new HighlightFrame(sentenceFrames, wordRect, clusterRect, lineRect));
+    }
+
+    // The probed frames of a word range (physical px), skipping empty
+    // and degraded frames (a degraded frame is a guess, never a
+    // highlight).
+    private List<Rectangle> FramesForRange(TokenRange range)
+    {
         var frames = new List<Rectangle>();
+        if (_probe is null)
+            return frames;
         for (var i = 0; i < range.WordCount; i++)
         {
             var probeIndex = _probeOffset + range.StartWordIndex + i;
             if (probeIndex < 0 || probeIndex >= _probe.Words.Count)
                 continue;
-            var rect = _probe.Words[probeIndex].Rect;
-            if (!rect.IsEmpty)
-                frames.Add(rect);
+            var frame = _probe.Words[probeIndex];
+            if (!frame.Degraded && !frame.Rect.IsEmpty)
+                frames.Add(frame.Rect);
         }
-        var wordRect = Rectangle.Empty;
-        var firstProbeIndex = _probeOffset + range.StartWordIndex;
-        if (firstProbeIndex >= 0 && firstProbeIndex < _probe.Words.Count)
+        return frames;
+    }
+
+    // The probed frame of one word (physical px), or Empty when its
+    // frame is degraded / missing.
+    private Rectangle WordRectFor(int wordIndex)
+    {
+        if (_probe is null)
+            return Rectangle.Empty;
+        var probeIndex = _probeOffset + wordIndex;
+        if (probeIndex < 0 || probeIndex >= _probe.Words.Count)
+            return Rectangle.Empty;
+        var frame = _probe.Words[probeIndex];
+        return frame.Degraded || frame.Rect.IsEmpty ? Rectangle.Empty : frame.Rect;
+    }
+
+    // The cluster holding a sentence (physical px): the union of its
+    // sentences' frames. Empty when the paragraph has a single
+    // cluster (the block fill covers it) or when no frame exists.
+    private Rectangle ClusterRectFor(TokenRange sentence)
+    {
+        if (_clusters is null || _clusters.Count <= 1)
+            return Rectangle.Empty;
+        foreach (var cluster in _clusters)
         {
-            var first = _probe.Words[firstProbeIndex];
-            if (!first.Degraded && !first.Rect.IsEmpty)
-                wordRect = first.Rect;
+            if (sentence.StartWordIndex >= cluster.StartWordIndex
+                && sentence.StartWordIndex < cluster.StartWordIndex + cluster.WordCount)
+                return UnionOfFrames(FramesForRange(cluster));
         }
-        _overlay.UpdateHighlight(frames, wordRect);
+        return Rectangle.Empty;
+    }
+
+    // The vertical bar's rect (physical px): it follows the chosen
+    // unit (Line follows), falling back unit -> sentence -> cluster,
+    // never block (spec §4). The block rect is only used when the
+    // picker explicitly says Block. Empty when no unit has a frame
+    // (no bar is drawn).
+    private Rectangle FollowedLineRect(Rectangle sentenceRect, Rectangle clusterRect)
+    {
+        if (_probe is null)
+            return Rectangle.Empty;
+        var tried = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var unit in new[] { LineFollows, "Sentence", "Paragraph" })
+        {
+            if (!tried.Add(unit))
+                continue;
+            var unitRect = unit switch
+            {
+                "Block" => _probe.ParagraphRect,
+                "Paragraph" => clusterRect,
+                _ => sentenceRect,
+            };
+            if (!unitRect.IsEmpty)
+                return LineRectFor(unitRect);
+        }
+        return Rectangle.Empty;
+    }
+
+    // A unit's rect as a vertical bar in the gutter left of the
+    // block: 1.75pt wide, its right edge 2pt left of the text,
+    // spanning the unit's height. (Step 1 drew 1.75 DIPs; the spec is
+    // 1.75pt — the difference is a fraction of a pixel at 100% DPI,
+    // corrected here.)
+    private Rectangle LineRectFor(Rectangle unitRect)
+    {
+        var scale = _overlay.DpiScale;
+        var widthPx = Math.Max(1, (int)Math.Round(1.75 * 4.0 / 3.0 * scale));
+        var gapPx = (int)Math.Round(2.0 * 4.0 / 3.0 * scale);
+        var paraLeft = _probe!.ParagraphRect.Left;
+        return new Rectangle(paraLeft - gapPx - widthPx, unitRect.Y, widthPx, unitRect.Height);
+    }
+
+    // The bounding box of a list of frames, or Empty when there is none.
+    private static Rectangle UnionOfFrames(IReadOnlyList<Rectangle> frames)
+    {
+        if (frames.Count == 0)
+            return Rectangle.Empty;
+        var left = frames[0].Left;
+        var top = frames[0].Top;
+        var right = frames[0].Right;
+        var bottom = frames[0].Bottom;
+        foreach (var frame in frames)
+        {
+            left = Math.Min(left, frame.Left);
+            top = Math.Min(top, frame.Top);
+            right = Math.Max(right, frame.Right);
+            bottom = Math.Max(bottom, frame.Bottom);
+        }
+        return new Rectangle(left, top, right - left, bottom - top);
     }
 
     // The probe walks from the paragraph start, but the spoken text
@@ -181,8 +294,8 @@ public sealed class OnPageHighlightSession
     // words begin in the probed words by matching the first 3 spoken
     // words (trimmed, case-insensitive — UIA text and the spoken text
     // come from the same provider but whitespace can differ). No
-    // match: 0 (assume aligned — a chain paragraph speaks its whole
-    // text).
+    // match: 0 (assume aligned — a chain paragraph speaks its
+    // whole text).
     private static int FindProbeOffset(IReadOnlyList<string> spokenWords, IReadOnlyList<WordFrame> probeWords)
     {
         if (spokenWords.Count == 0 || probeWords.Count == 0)
