@@ -17,6 +17,7 @@ using System.Drawing;
 using System.IO;
 using TransPeek.AlternativeIcon;
 using TransPeek.BlockText;
+using TransPeek.Celebration;
 using TransPeek.ContinuousListen;
 using TransPeek.Core.Barcode;
 using TransPeek.Core.ContinuousListen;
@@ -338,6 +339,39 @@ public sealed partial class App : Application
                         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
                     else
                         _toast?.Show(AppStrings.Get("App.Toast.NoWindowsLog", "windows.log does not exist yet — use Diagnose → List windows first."));
+                }
+                catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
+            },
+            diagnoseOpenCelebrationLog: () =>
+            {
+                // Open celebration.log in its default viewer (Notepad)
+                // so Manh can read / send the confetti diagnostic
+                // lines. Same pattern as windows.log above; the file
+                // does not exist until a read finishes (or a rest
+                // reminder fires).
+                var path = CelebrationLog.LogPath;
+                try
+                {
+                    if (File.Exists(path))
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    else
+                        _toast?.Show(AppStrings.Get("App.Toast.NoCelebrationLog", "celebration.log does not exist yet — finish a read first."));
+                }
+                catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
+            },
+            diagnoseOpenCrashLog: () =>
+            {
+                // Open crash.log in its default viewer (Notepad) so
+                // Manh can read / send the unhandled-exception lines.
+                // Same pattern as windows.log above; the file does not
+                // exist until something is logged to it.
+                var path = Path.Combine(AppPaths.LocalDataDirectory, "crash.log");
+                try
+                {
+                    if (File.Exists(path))
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    else
+                        _toast?.Show(AppStrings.Get("App.Toast.NoCrashLog", "crash.log does not exist yet — nothing has been logged to it yet."));
                 }
                 catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
             },

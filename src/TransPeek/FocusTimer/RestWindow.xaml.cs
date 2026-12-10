@@ -9,6 +9,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using TransPeek.Celebration;
 using TransPeek.Core.FocusTimer;
 using TransPeek.FastRead;
 using TransPeek.Interop;
@@ -33,6 +34,11 @@ public sealed partial class RestWindow : Window
     private readonly DispatcherTimer _countdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int _countdownSeconds;
 
+    // Celebration before the countdown (feature/celebration-confetti,
+    // step 3): confetti for ~5 s after the reminder read finishes,
+    // then the countdown.
+    private readonly DispatcherTimer _celebrationTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+
     public RestWindow()
     {
         InitializeComponent();
@@ -47,8 +53,22 @@ public sealed partial class RestWindow : Window
         CompactView.SpeakerService = _speech;
         _viewModel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(RsvpReaderViewModel.IsFinished) && _viewModel.IsFinished)
-                ShowCountdown();
+            if (e.PropertyName != nameof(RsvpReaderViewModel.IsFinished))
+                return;
+            if (_viewModel.IsFinished)
+            {
+                // Reminder read finished: confetti for ~5 s, then the
+                // countdown (step 3, mac).
+                CelebrationLog.Line("finished rest");
+                CelebrationConfetti.Show(ConfettiHost);
+                _celebrationTimer.Stop();
+                _celebrationTimer.Start();
+            }
+            else
+            {
+                // Replay in the 5 s window: no countdown.
+                _celebrationTimer.Stop();
+            }
         };
         // A read just started: bring this window forward with focus so
         // Space works at once (Manh 2026-11-28, mac parity).
@@ -63,6 +83,14 @@ public sealed partial class RestWindow : Window
             }
             CountdownText.Text = FocusTimerEngine.Mmss(_countdownSeconds);
         };
+        _celebrationTimer.Tick += (_, _) =>
+        {
+            _celebrationTimer.Stop();
+            // Only count down while the same read is still finished —
+            // replay in those 5 s cancels it.
+            if (_viewModel.IsFinished)
+                ShowCountdown();
+        };
         if (Content is FrameworkElement contentRoot)
             // PreviewKeyDown (tunnel), NOT KeyDown (bubble): Space must
             // be caught before a focused button sees it — KeyDown
@@ -73,6 +101,7 @@ public sealed partial class RestWindow : Window
         Closed += (_, _) =>
         {
             _countdownTimer.Stop();
+            _celebrationTimer.Stop();
             _viewModel.SetPlaying(false);
             _speech.Dispose();
         };

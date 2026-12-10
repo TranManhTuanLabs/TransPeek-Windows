@@ -338,5 +338,10 @@
                            FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
+
+        <!-- Celebration confetti (feature/celebration-confetti): a
+             hit-test-invisible layer over the whole window — the
+             Composition visuals attach here and never take input. -->
+        <Grid x:Name="ConfettiHost" Grid.Row="0" Grid.RowSpan="6" IsHitTestVisible="False" />
     </Grid>
 </Window>

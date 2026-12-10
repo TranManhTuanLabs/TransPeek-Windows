@@ -113,6 +113,10 @@ public sealed class FocusTimerStore : INotifyPropertyChanged
         private set => SetField(ref _panelReminderTitle, value);
     }
 
+    /// <summary>Whether the current panel read is a reminder read (it
+    /// has a countdown after it) — a manual read has none.</summary>
+    public bool PanelReadingIsReminder => _panelReadCountdownSeconds is not null;
+
     /// <summary>A reminder that fired while reading and is still
     /// waiting (the engine's). The banner + the orange dot show while
     /// this is set.</summary>
