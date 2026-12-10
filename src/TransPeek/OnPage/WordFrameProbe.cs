@@ -280,7 +280,7 @@ public static class WordFrameProbe
     // uses). The focused pattern must belong to the same process as
     // the point — focus may have moved since the click. log: false
     // silences the "via ancestor/focused" lines for the 300ms poll.
-    private static FlaUI.Core.Patterns.ITextPattern? ResolveTextPattern(
+    internal static FlaUI.Core.Patterns.ITextPattern? ResolveTextPattern(
         UIA3Automation automation, FlaUI.Core.AutomationElements.AutomationElement element, int pid, bool log = true)
     {
         FlaUI.Core.Patterns.ITextPattern? own = null;

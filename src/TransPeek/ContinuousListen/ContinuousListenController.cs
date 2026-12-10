@@ -26,6 +26,7 @@ using System.Drawing;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 using TransPeek.Core.ContinuousListen;
+using TransPeek.OnPage;
 using TransPeek.Services;
 
 namespace TransPeek.ContinuousListen;
@@ -297,7 +298,13 @@ public sealed class ContinuousListenController
             var pid = element.Properties.ProcessId.ValueOrDefault;
             if (pid == 0 || pid == Environment.ProcessId)
                 return null;
-            var pattern = element.Patterns.Text.PatternOrDefault;
+            // Same resolution the word probe uses (ancestor walk +
+            // same-pid focused-element fallback): in Chromium the leaf
+            // text node has no TextPattern — only the document does —
+            // so the chain's own-pattern lookup found nothing and the
+            // chain ended in Chrome (company log #331: zero chain
+            // starts in the Chrome window, 13 manual restarts).
+            var pattern = WordFrameProbe.ResolveTextPattern(automation, element, pid);
             var range = pattern?.RangeFromPoint(new Point(point.X, point.Y));
             if (range is null)
                 return null;
