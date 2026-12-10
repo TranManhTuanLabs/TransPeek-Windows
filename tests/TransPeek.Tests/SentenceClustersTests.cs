@@ -5,6 +5,7 @@
 
 using TransPeek.Core.ContinuousListen;
 using TransPeek.Core.FastRead;
+using Xunit;
 
 namespace TransPeek.Tests;
 
