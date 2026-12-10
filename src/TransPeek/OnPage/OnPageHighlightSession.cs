@@ -34,6 +34,12 @@ public sealed class OnPageHighlightSession
     private bool _hasPendingBoundary;
     private int _sentenceIndex = -1;
     private bool _started;
+    // The timer's pace in words per minute at the current speech
+    // rate, and whether it is waiting at the segment end (both for
+    // the drift logs below — the next log round calibrates the base
+    // rate from them).
+    private int _currentWpm;
+    private bool _waitingAtEnd;
     // The paragraph's sentence clusters (bước 3): the group of
     // sentences around the current one, for the cluster fill and the
     // Line-follows-Paragraph bar. Computed once per paragraph.
@@ -70,12 +76,22 @@ public sealed class OnPageHighlightSession
         _sentenceIndex = -1;
         _segmentEnd = int.MaxValue;
         _started = true;
+        _waitingAtEnd = false;
         if (_hasPendingBoundary)
         {
             _hasPendingBoundary = false;
             ApplyBoundary(_pendingSegmentStart, _pendingSegmentEnd);
         }
-        _timer.Interval = PerWordDelay(App.Settings.RsvpWpm);
+        // The timer follows the voice, so its pace comes from the
+        // speech rate — not RsvpWpm. Step 2 used RsvpWpm (275
+        // default, the RSVP reading speed) while the voice at 1.0x
+        // speaks ~150 wpm, so the pointer ran ~1.8x ahead of the
+        // voice inside a segment and the sentence fill jumped to the
+        // next sentence before the voice got there (company log #331:
+        // "highlight chạy vượt trước word đang đọc").
+        _currentWpm = 0;
+        RefreshInterval();
+        OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords}");
         _timer.Start();
         _sentenceIndex = _map.TotalWords == 0 ? -1 : _map.SentenceIndexForWord(0);
         UpdateHighlight();
@@ -161,6 +177,34 @@ public sealed class OnPageHighlightSession
         _sentenceIndex = -1;
         _segmentEnd = int.MaxValue;
         _hasPendingBoundary = false;
+        _currentWpm = 0;
+        _waitingAtEnd = false;
+    }
+
+    // Words per minute the voice actually speaks at SpeechRate 1.0x
+    // (an estimate — the TTS rate, not the RSVP reading speed):
+    // 150 wpm at 1.0x, scaled linearly (4.0x is 600 wpm). The
+    // segment boundary caps any error to one segment; the resync /
+    // waiting logs below calibrate this number on the next log round
+    // (steady snaps mean raise it, steady waiting means lower it).
+    private const double BaseWpmAtSpeechRate1 = 150;
+
+    // The timer's pace at the current speech rate.
+    private static int SpeechWpm()
+        => (int)Math.Round(BaseWpmAtSpeechRate1 * Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0));
+
+    // Re-read the speech rate into the timer interval. Called at
+    // Start and at every segment boundary, so a speed change
+    // mid-session (the Speed slider) takes effect at the next
+    // segment, never mid-segment. Logs only a real change after
+    // Start (Start logs its own line with the word count).
+    private void RefreshInterval()
+    {
+        var wpm = SpeechWpm();
+        _timer.Interval = PerWordDelay(wpm);
+        if (_started && _currentWpm != 0 && wpm != _currentWpm)
+            OnPageSpikeLog.AppendLine($"[Spike] highlight rate changed speechRate={App.Settings.SpeechRate:F1} wpm={wpm}");
+        _currentWpm = wpm;
     }
 
     // Move the boundary to the new segment and snap the pointer to
@@ -169,11 +213,22 @@ public sealed class OnPageHighlightSession
     private void ApplyBoundary(int startWord, int endWordExclusive)
     {
         _segmentEnd = endWordExclusive;
+        _waitingAtEnd = false;
+        // A speed change mid-session takes effect at the next
+        // segment boundary (see RefreshInterval).
+        RefreshInterval();
         if (_map is null)
             return;
         if (_wordIndex < startWord)
         {
+            var snapped = startWord - _wordIndex;
             _wordIndex = startWord;
+            // Drift evidence for the next log round: the timer lagged
+            // the voice by this many words in the last segment. Only
+            // logged once the timer is running — the pending boundary
+            // applied at Start is a start position, not a lag.
+            if (_timer.IsEnabled && snapped > 0)
+                OnPageSpikeLog.AppendLine($"[Spike] highlight resync snap=+{snapped} words");
             var sentence = _map.SentenceIndexForWord(_wordIndex);
             if (sentence != _sentenceIndex)
             {
@@ -193,7 +248,21 @@ public sealed class OnPageHighlightSession
         if (!_started || _map is null)
             return;
         if (_wordIndex + 1 >= _segmentEnd)
+        {
+            // The pointer reached the segment end before the voice
+            // did — the timer is fast for this segment. Logged once
+            // per segment (the flag clears at the next boundary), so
+            // the next log round can tell fast from slow: steady
+            // waiting means lower the base rate, steady snaps mean
+            // raise it.
+            if (!_waitingAtEnd)
+            {
+                _waitingAtEnd = true;
+                OnPageSpikeLog.AppendLine("[Spike] highlight waiting at segment end");
+            }
             return;
+        }
+        _waitingAtEnd = false;
         _wordIndex++;
         var sentence = _map.SentenceIndexForWord(_wordIndex);
         if (sentence != _sentenceIndex)
