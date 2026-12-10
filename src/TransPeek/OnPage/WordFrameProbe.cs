@@ -5,6 +5,7 @@
 
 using System.Diagnostics;
 using System.Drawing;
+using FlaUI.Core;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 
@@ -19,6 +20,11 @@ public sealed record WordFrame(string Text, Rectangle Rect, int Moved, bool Degr
 // words degraded, whether the walk was capped, and how long the probe took.
 // WindowRect is the top-level window holding the paragraph (bước 4 — the
 // overlay is clipped to it); Empty when the window could not be found.
+// Anchor is the paragraph's own text range, cloned before the word walk —
+// the scroll re-show re-reads its rect instead of probing a fixed point
+// (the range tracks its text, so after a scroll its rects are the
+// paragraph's new screen position); null when the probe had no range
+// (paragraph fallback) or the clone failed.
 public sealed record WordProbeResult(
     IReadOnlyList<WordFrame> Words,
     Rectangle ParagraphRect,
@@ -26,7 +32,8 @@ public sealed record WordProbeResult(
     int DegradedCount,
     bool Truncated,
     double DurationMs,
-    Rectangle WindowRect);
+    Rectangle WindowRect,
+    ITextRange? Anchor = null);
 
 public static class WordFrameProbe
 {
@@ -86,101 +93,246 @@ public static class WordFrameProbe
                 OnPageSpikeLog.AppendLine($"[Probe] ExpandToEnclosingUnit(Paragraph) failed: {ex.GetType().Name} — using range as-is");
             }
             var paraRect = UnionRects(range.GetBoundingRectangles());
-            // Collapse to a degenerate range at the paragraph start, then expand
-            // the End one word at a time (the UIA traversal pattern: each
-            // MoveEndpointByUnit normalizes to Start, then moves End by one
-            // unit — so one step from the current start is exactly one word,
-            // unless the provider defers to a larger unit).
-            range.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
-            // Walk pass: collect the raw words first — the degraded verdict
-            // needs this run's own medians, so it is computed after the
-            // walk, not per word.
-            var raw = new List<(string Text, Rectangle Rect, int Moved)>();
-            var truncated = false;
-            while (raw.Count < maxWords)
+            // Keep the paragraph's own range for the scroll re-show
+            // (cloned before the walk below mutates the endpoints):
+            // the range tracks its text, so after a scroll its rects
+            // are the paragraph's new position. A failed clone just
+            // means no anchor — the re-show falls back to FindText.
+            ITextRange? anchor = null;
+            try { anchor = range.Clone(); }
+            catch (Exception ex)
             {
-                int moved;
-                try
-                {
-                    moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Word, 1);
-                }
-                catch (Exception ex)
-                {
-                    OnPageSpikeLog.AppendLine($"[Probe] MoveEndpointByUnit failed at word {raw.Count}: {ex.GetType().Name}");
-                    break;
-                }
-                if (moved <= 0)
-                    break;
-                string text;
-                Rectangle rect;
-                try
-                {
-                    text = range.GetText(-1) ?? "";
-                    rect = UnionRects(range.GetBoundingRectangles());
-                }
-                catch (Exception ex)
-                {
-                    OnPageSpikeLog.AppendLine($"[Probe] read failed at word {raw.Count}: {ex.GetType().Name}");
-                    break;
-                }
-                raw.Add((text, rect, moved));
-                try
-                {
-                    range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
-                }
-                catch (Exception ex)
-                {
-                    OnPageSpikeLog.AppendLine($"[Probe] advance failed at word {raw.Count}: {ex.GetType().Name}");
-                    break;
-                }
+                OnPageSpikeLog.AppendLine($"[Probe] anchor clone failed: {ex.GetType().Name}");
             }
-            if (raw.Count >= maxWords)
-                truncated = true;
+            var (raw, truncated) = WalkWords(range, maxWords);
             if (raw.Count == 0)
             {
                 OnPageSpikeLog.AppendLine("[Probe] no words walked");
                 return ParagraphFallback(paragraphRect, processName, pid, sw, windowRect);
             }
+            var (words, degraded, medianHeight, medianCharWidth) = BuildWords(raw, truncated, maxWords);
             sw.Stop();
-            // Verdict pass: a frame is implausible when it is far off this
-            // run's own typical line height or width per character —
-            // calibrated on the 09/12 company log (Chrome/Edge line-size
-            // frames like "." 598x100 or "ago" 1141x58; Word's widest legit
-            // frame is 200px and a 64-char hash is 469px, ~7px/char).
-            var medianHeight = Median(raw.Where(w => !w.Rect.IsEmpty).Select(w => (double)w.Rect.Height).ToList());
-            var medianCharWidth = Median(raw.Where(w => !w.Rect.IsEmpty && w.Text.Trim().Length > 0).Select(w => (double)w.Rect.Width / Math.Max(1, w.Text.Trim().Length)).ToList());
-            var words = new List<WordFrame>();
-            var degraded = 0;
-            foreach (var (text, rect, moved) in raw)
-            {
-                var trimmed = text.Trim();
-                var widthPerChar = rect.IsEmpty ? 0 : (double)rect.Width / Math.Max(1, trimmed.Length);
-                // Degraded when the provider fell back to a larger unit: the
-                // trimmed "word" still holds a space (multi-word line), the
-                // move count is not 1, there is no frame at all, or the frame
-                // is absurd for its text (line-tall / line-wide for 1-3 chars).
-                var isDegraded = moved != 1 || trimmed.Any(char.IsWhiteSpace) || rect.IsEmpty;
-                if (raw.Count >= 5)
-                {
-                    if (rect.Height > 2 * medianHeight)
-                        isDegraded = true;
-                    if (widthPerChar > Math.Max(3 * medianCharWidth, 25))
-                        isDegraded = true;
-                }
-                if (isDegraded)
-                    degraded++;
-                words.Add(new WordFrame(text, rect, moved, isDegraded));
-                OnPageSpikeLog.AppendLine($"[Probe] word#{words.Count} moved={moved} degraded={isDegraded} rect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) text=\"{trimmed}\"");
-            }
-            if (truncated)
-                OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
             OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words={words.Count} degraded={degraded} truncated={truncated} paraRect=({paraRect.X},{paraRect.Y},{paraRect.Width}x{paraRect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH={medianHeight:F0} medianCharW={medianCharWidth:F1} v={OnPageSpikeLog.Version}");
-            return new WordProbeResult(words, paraRect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds, windowRect);
+            return new WordProbeResult(words, paraRect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds, windowRect, anchor);
         }
         catch (Exception ex)
         {
             sw.Stop();
             OnPageSpikeLog.AppendLine($"[Probe] failed: {ex.GetType().Name} {ex.Message}");
+            return null;
+        }
+    }
+
+    // Walk a paragraph range word by word (shared by the point
+    // probe, the anchor re-probe and the FindText fallback): the
+    // range is collapsed to its start, then End moves one word at
+    // a time. Mutates the passed range — callers pass a clone when
+    // they still need the original (the anchor).
+    private static (List<(string Text, Rectangle Rect, int Moved)> Raw, bool Truncated) WalkWords(
+        ITextRange range, int maxWords)
+    {
+        // Collapse to a degenerate range at the paragraph start, then expand
+        // the End one word at a time (the UIA traversal pattern: each
+        // MoveEndpointByUnit normalizes to Start, then moves End by one
+        // unit — so one step from the current start is exactly one word,
+        // unless the provider defers to a larger unit).
+        range.MoveEndpointByRange(TextPatternRangeEndpoint.End, range, TextPatternRangeEndpoint.Start);
+        // Walk pass: collect the raw words first — the degraded verdict
+        // needs this run's own medians, so it is computed after the
+        // walk, not per word.
+        var raw = new List<(string Text, Rectangle Rect, int Moved)>();
+        var truncated = false;
+        while (raw.Count < maxWords)
+        {
+            int moved;
+            try
+            {
+                moved = range.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Word, 1);
+            }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Probe] MoveEndpointByUnit failed at word {raw.Count}: {ex.GetType().Name}");
+                break;
+            }
+            if (moved <= 0)
+                break;
+            string text;
+            Rectangle rect;
+            try
+            {
+                text = range.GetText(-1) ?? "";
+                rect = UnionRects(range.GetBoundingRectangles());
+            }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Probe] read failed at word {raw.Count}: {ex.GetType().Name}");
+                break;
+            }
+            raw.Add((text, rect, moved));
+            try
+            {
+                range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
+            }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Probe] advance failed at word {raw.Count}: {ex.GetType().Name}");
+                break;
+            }
+        }
+        if (raw.Count >= maxWords)
+            truncated = true;
+        return (raw, truncated);
+    }
+
+    // Verdict pass over a walk's raw words: a frame is implausible
+    // when it is far off this run's own typical line height or width
+    // per character — calibrated on the 09/12 company log (Chrome/
+    // Edge line-size frames like "." 598x100 or "ago" 1141x58;
+    // Word's widest legit frame is 200px and a 64-char hash is
+    // 469px, ~7px/char).
+    private static (List<WordFrame> Words, int Degraded, double MedianHeight, double MedianCharWidth) BuildWords(
+        List<(string Text, Rectangle Rect, int Moved)> raw, bool truncated, int maxWords)
+    {
+        var medianHeight = Median(raw.Where(w => !w.Rect.IsEmpty).Select(w => (double)w.Rect.Height).ToList());
+        var medianCharWidth = Median(raw.Where(w => !w.Rect.IsEmpty && w.Text.Trim().Length > 0).Select(w => (double)w.Rect.Width / Math.Max(1, w.Text.Trim().Length)).ToList());
+        var words = new List<WordFrame>();
+        var degraded = 0;
+        foreach (var (text, rect, moved) in raw)
+        {
+            var trimmed = text.Trim();
+            var widthPerChar = rect.IsEmpty ? 0 : (double)rect.Width / Math.Max(1, trimmed.Length);
+            // Degraded when the provider fell back to a larger unit: the
+            // trimmed "word" still holds a space (multi-word line), the
+            // move count is not 1, there is no frame at all, or the frame
+            // is absurd for its text (line-tall / line-wide for 1-3 chars).
+            var isDegraded = moved != 1 || trimmed.Any(char.IsWhiteSpace) || rect.IsEmpty;
+            if (raw.Count >= 5)
+            {
+                if (rect.Height > 2 * medianHeight)
+                    isDegraded = true;
+                if (widthPerChar > Math.Max(3 * medianCharWidth, 25))
+                    isDegraded = true;
+            }
+            if (isDegraded)
+                degraded++;
+            words.Add(new WordFrame(text, rect, moved, isDegraded));
+            OnPageSpikeLog.AppendLine($"[Probe] word#{words.Count} moved={moved} degraded={isDegraded} rect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) text=\"{trimmed}\"");
+        }
+        if (truncated)
+            OnPageSpikeLog.AppendLine($"[Probe] truncated at {maxWords} words");
+        return (words, degraded, medianHeight, medianCharWidth);
+    }
+
+    // Re-read the paragraph rect from a retained anchor range (the
+    // paragraph's own range, cloned before the word walk): the range
+    // tracks its text, so after a scroll its rects are the
+    // paragraph's new screen position — no point probe, no wrong
+    // paragraph. Empty when the paragraph is off-screen (no rects);
+    // the anchor is still alive, so the caller keeps polling for
+    // its return. Throws when the range went stale (the provider
+    // rebuilt the tree); the caller drops the anchor and finds the
+    // paragraph by its text.
+    public static Rectangle AnchorRect(ITextRange anchor)
+        => UnionRects(anchor.GetBoundingRectangles());
+
+    // Re-probe the paragraph from its retained anchor range (scroll
+    // re-show): clone the anchor (the walk mutates endpoints), walk
+    // its words, and keep the ORIGINAL anchor in the result for the
+    // next poll. The anchor's text is the paragraph being read, so
+    // this can never land on a different paragraph. The process /
+    // window come from the first probe (the anchor cannot tell us).
+    public static WordProbeResult? ProbeFromAnchor(
+        ITextRange anchor, string processName, Rectangle windowRect, int maxWords)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            ITextRange range;
+            try { range = anchor.Clone(); }
+            catch (Exception ex)
+            {
+                OnPageSpikeLog.AppendLine($"[Probe] anchor clone failed: {ex.GetType().Name}");
+                return null;
+            }
+            var rect = UnionRects(range.GetBoundingRectangles());
+            if (rect.IsEmpty)
+            {
+                OnPageSpikeLog.AppendLine("[Probe] anchor has no rect (off-screen)");
+                return null;
+            }
+            var (raw, truncated) = WalkWords(range, maxWords);
+            if (raw.Count == 0)
+            {
+                OnPageSpikeLog.AppendLine("[Probe] anchor walk found no words");
+                return null;
+            }
+            var (words, degraded, medianHeight, medianCharWidth) = BuildWords(raw, truncated, maxWords);
+            sw.Stop();
+            OnPageSpikeLog.AppendLine($"[Probe] done anchor [{processName}] words={words.Count} degraded={degraded} truncated={truncated} paraRect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH={medianHeight:F0} medianCharW={medianCharWidth:F1} v={OnPageSpikeLog.Version}");
+            return new WordProbeResult(words, rect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds, windowRect, anchor);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            OnPageSpikeLog.AppendLine($"[Probe] anchor probe failed: {ex.GetType().Name} {ex.Message}");
+            return null;
+        }
+    }
+
+    // Find the paragraph by its text (the anchor is lost — the
+    // provider rebuilt the tree, or the first probe had no anchor):
+    // search the document for the paragraph's opening words and
+    // walk from there. Tries 6, then 4, then 3 opening words — a
+    // longer search string is more distinctive (a repeated heading
+    // can match a shorter one first), and a shorter one survives a
+    // line break inside the opening words. The found range becomes
+    // the new anchor, so the next re-show is anchor-driven again.
+    public static WordProbeResult? ProbeByText(
+        FlaUI.Core.Patterns.ITextPattern pattern, string searchText, string processName, Rectangle windowRect, int maxWords)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var words = searchText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var take in new[] { 6, 4, 3 })
+            {
+                if (words.Length < take)
+                    continue;
+                var query = string.Join(" ", words.Take(take));
+                ITextRange? found;
+                try { found = pattern.DocumentRange.FindText(query, backward: false, ignoreCase: true); }
+                catch (Exception ex)
+                {
+                    OnPageSpikeLog.AppendLine($"[Probe] FindText failed: {ex.GetType().Name}");
+                    return null;
+                }
+                if (found is null)
+                    continue;
+                try { found.ExpandToEnclosingUnit(TextUnit.Paragraph); } catch { }
+                ITextRange? anchor = null;
+                try { anchor = found.Clone(); }
+                catch (Exception ex)
+                {
+                    OnPageSpikeLog.AppendLine($"[Probe] FindText anchor clone failed: {ex.GetType().Name}");
+                }
+                var rect = UnionRects(found.GetBoundingRectangles());
+                if (rect.IsEmpty)
+                    continue;
+                var (raw, truncated) = WalkWords(found, maxWords);
+                if (raw.Count == 0)
+                    continue;
+                var (built, degraded, medianHeight, medianCharWidth) = BuildWords(raw, truncated, maxWords);
+                sw.Stop();
+                OnPageSpikeLog.AppendLine($"[Probe] done findtext words={take} [{processName}] words={built.Count} degraded={degraded} truncated={truncated} paraRect=({rect.X},{rect.Y},{rect.Width}x{rect.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH={medianHeight:F0} medianCharW={medianCharWidth:F1} v={OnPageSpikeLog.Version}");
+                return new WordProbeResult(built, rect, processName, degraded, truncated, sw.Elapsed.TotalMilliseconds, windowRect, anchor);
+            }
+            OnPageSpikeLog.AppendLine("[Probe] FindText found no paragraph for the spoken words");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            OnPageSpikeLog.AppendLine($"[Probe] FindText probe failed: {ex.GetType().Name} {ex.Message}");
             return null;
         }
     }
