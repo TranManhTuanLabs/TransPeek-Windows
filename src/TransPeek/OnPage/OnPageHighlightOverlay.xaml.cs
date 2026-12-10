@@ -6,8 +6,10 @@
 // a layered window follows its shape and alpha, but with WS_EX_TRANSPARENT
 // the shape is ignored and mouse events pass to the windows underneath —
 // TRANSPARENT alone, build #310, left clicks stuck on the overlay). The
-// window covers one whole monitor (the one holding the paragraph); the
-// frames are drawn in DIPs, converted from the probe's physical pixels.
+// window is sized to the paragraph area only (build #314): with blur-behind
+// back on, a full-monitor window veils the whole screen (#311) — a
+// paragraph-sized one only veils the text being read. The frames are
+// drawn in DIPs, converted from the probe's physical pixels.
 
 using System.Drawing;
 using Microsoft.UI.Xaml;
@@ -38,7 +40,10 @@ public sealed partial class OnPageHighlightOverlay : Window
         }
     }
 
-    // Transparent + click-through: the icon's 6-step recipe first, then the
+    // Transparent + click-through: the icon's 6-step recipe in full
+    // (blur-behind back on — without it the window renders as an
+    // opaque black box, build #313; the glass only veils the
+    // paragraph-sized window now, not the whole monitor), then the
     // WS_EX_LAYERED + WS_EX_TRANSPARENT bits on top (the documented
     // click-through pair — see the file header). The applied bits are read
     // back and logged, so the spike can tell whether the style stuck.
@@ -46,11 +51,11 @@ public sealed partial class OnPageHighlightOverlay : Window
     {
         if (_transparentApplied)
             return;
-        // No blur-behind here: the recipe's glass step darkens the whole
-        // monitor behind the overlay (build #311). Backdrop + black
-        // clear carry the transparency; LAYERED + TRANSPARENT below
-        // carry the click-through.
-        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: false))
+        // Blur-behind restored (build #314): skipping it made the
+        // window opaque black on Word (#313) — the recipe needs all
+        // six steps; the window is paragraph-sized now, so the glass
+        // darkening stays over the text being read.
+        if (!TransparentWindow.MakeTransparent(this, enableBlurBehind: true))
         {
             OnPageSpikeLog.AppendLine("[Overlay] MakeTransparent failed");
             return;
@@ -64,16 +69,17 @@ public sealed partial class OnPageHighlightOverlay : Window
             NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
         var applied = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         _transparentApplied = true;
-        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=False");
+        OnPageSpikeLog.AppendLine($"[Overlay] transparent applied={((applied & (long)NativeMethods.WS_EX_TRANSPARENT) != 0)} layered={((applied & (long)NativeMethods.WS_EX_LAYERED) != 0)} noactivate={((applied & (long)NativeMethods.WS_EX_NOACTIVATE) != 0)} toolwindow={((applied & (long)NativeMethods.WS_EX_TOOLWINDOW) != 0)} blur=True");
     }
 
-    // Draw the probed word frames over the given monitor (physical pixels).
-    // First word (the word-start anchor) is drawn stronger; the rest use the
-    // reader word highlight fill (#5666F0, alpha 0.30).
-    public void ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle monitorBounds)
+    // Draw the probed word frames in a window sized to the paragraph
+    // area (physical pixels). First word (the word-start anchor) is drawn stronger; the rest use the
+    // reader word highlight fill (#5666F0, alpha 0.30). Frames are
+    // positioned relative to the window's own origin.
+    public void ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle windowBounds)
     {
         var scale = WindowHelpers.DpiScale(this);
-        WindowHelpers.MoveAndResize(this, monitorBounds.X, monitorBounds.Y, monitorBounds.Width, monitorBounds.Height);
+        WindowHelpers.MoveAndResize(this, windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height);
         FrameCanvas.Children.Clear();
         for (var i = 0; i < frames.Count; i++)
         {
@@ -86,8 +92,8 @@ public sealed partial class OnPageHighlightOverlay : Window
                 Width = Math.Max(1, frame.Rect.Width / scale),
                 Height = Math.Max(1, frame.Rect.Height / scale),
             };
-            Canvas.SetLeft(border, (frame.Rect.X - monitorBounds.X) / scale);
-            Canvas.SetTop(border, (frame.Rect.Y - monitorBounds.Y) / scale);
+            Canvas.SetLeft(border, (frame.Rect.X - windowBounds.X) / scale);
+            Canvas.SetTop(border, (frame.Rect.Y - windowBounds.Y) / scale);
             FrameCanvas.Children.Add(border);
         }
         WindowHelpers.ShowWithoutActivation(this);

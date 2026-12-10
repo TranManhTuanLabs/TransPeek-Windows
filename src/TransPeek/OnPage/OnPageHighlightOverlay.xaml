@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- On-page highlight spike overlay (bước 0): a full-monitor transparent window that only draws the probed word frames. No input: WS_EX_LAYERED + WS_EX_TRANSPARENT + WS_EX_NOACTIVATE (set in code-behind). -->
+    <!-- On-page highlight spike overlay (bước 0): a paragraph-sized transparent window that only draws the probed word frames. No input: WS_EX_LAYERED + WS_EX_TRANSPARENT + WS_EX_NOACTIVATE (set in code-behind). -->
     <Grid Background="Transparent">
         <Canvas x:Name="FrameCanvas" />
     </Grid>

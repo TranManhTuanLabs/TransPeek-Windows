@@ -36,9 +36,11 @@
 //      transparent instead of a white box.
 //
 // Only the trigger icon uses the full transparent setup (it is the only
-// window that must be a bare circle). The on-page overlay uses the same
-// setup minus step 4 (blur): the glass darkening would veil the whole
-// monitor (build #311). The panel tried stripping its
+// window that must be a bare circle) — and the on-page overlay, again:
+// it went without step 4 (blur) in build #313 and rendered as an
+// opaque black box on Word, so blur is back on (build #314); the
+// overlay window is paragraph-sized, so the glass only veils the
+// text being read instead of the whole monitor. The panel tried stripping its
 // frame bits too (che-loa fix 2026-11-23) but went back to its frame
 // (Manh 2026-11-23: only 2 px recovered, rounded corners / shadow /
 // sharp pin lost) — the frame is now carried in the panel's
@@ -79,8 +81,9 @@ internal static class TransparentWindow
     /// with no frame, outline or shadow. Idempotent per HWND — a second
     /// call for the same window is a no-op. Returns false when the
     /// window has no handle yet (the caller may retry on Loaded).
-    /// enableBlurBehind=false skips the DWM blur step (the overlay
-    /// only: the glass darkening would cover the whole monitor).</summary>
+    /// enableBlurBehind=false skips the DWM blur step — tried for the
+    /// overlay in build #313, which rendered as an opaque black box,
+    /// so every caller passes true for now.</summary>
     public static bool MakeTransparent(Window window, bool enableBlurBehind = true)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
@@ -116,10 +119,11 @@ internal static class TransparentWindow
             WindowHelpers.StripWindowFrame(hwnd);
 
             // 4. DWM alpha composition over the whole client area —
-            // skipped for the overlay: the glass darkens the backdrop,
-            // invisible on a 30 px icon but a dim veil over a full
-            // monitor (build #311). Transparency then rests on steps
-            // 5 (transparent backdrop) + 6 (black clear) alone.
+            // without it the window renders as an opaque box (the
+            // overlay tried skipping it in build #313 and went black
+            // on Word). The glass darkens the backdrop a little; the
+            // overlay window is paragraph-sized now, so the veil only
+            // covers the text being read.
             if (enableBlurBehind)
             {
                 var blurBehind = new NativeMethods.DWM_BLURBEHIND

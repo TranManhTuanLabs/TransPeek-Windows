@@ -89,12 +89,50 @@ public sealed class OnPageSpike
             var cx = result.ParagraphRect.X + result.ParagraphRect.Width / 2;
             var cy = result.ParagraphRect.Y + result.ParagraphRect.Height / 2;
             var monitor = WindowHelpers.MonitorBounds(cx, cy);
-            _overlay.ShowFrames(result.Words, new Rectangle(monitor.X, monitor.Y, monitor.Width, monitor.Height));
-            OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} degraded={result.DegradedCount} monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
+            // Window sized to the paragraph area only (build #314):
+            // with blur-behind back on, a full-monitor window veils
+            // the whole screen (#311); a paragraph-sized one only
+            // veils the text being read.
+            var windowRect = WindowRectFor(result, monitor);
+            _overlay.ShowFrames(result.Words, windowRect);
+            OnPageSpikeLog.AppendLine($"[Spike] overlay shown words={result.Words.Count} degraded={result.DegradedCount} window=({windowRect.X},{windowRect.Y},{windowRect.Width}x{windowRect.Height}) monitor=({monitor.X},{monitor.Y},{monitor.Width}x{monitor.Height})");
         }
         catch (Exception ex)
         {
             OnPageSpikeLog.AppendLine($"[Spike] show failed: {ex.GetType().Name} {ex.Message}");
         }
+    }
+
+    // The window rect for a probe result: the union of its word
+    // frames plus a small margin, shifted (never shrunk) to stay
+    // inside the monitor. Falls back to the paragraph rect, then
+    // the monitor, when no frame has a usable rect.
+    private static Rectangle WindowRectFor(WordProbeResult result, Windows.Graphics.RectInt32 monitor)
+    {
+        const int padding = 8;
+        var union = Rectangle.Empty;
+        foreach (var word in result.Words)
+        {
+            if (!word.Rect.IsEmpty)
+                union = union.IsEmpty ? word.Rect : Rectangle.Union(union, word.Rect);
+        }
+        if (union.IsEmpty)
+            union = result.ParagraphRect;
+        if (union.IsEmpty)
+            return new Rectangle(monitor.X, monitor.Y, monitor.Width, monitor.Height);
+        var rect = new Rectangle(
+            union.X - padding, union.Y - padding,
+            union.Width + 2 * padding, union.Height + 2 * padding);
+        // Shift back inside the monitor (the union is on-screen, so
+        // the padding can only overflow by that much).
+        if (rect.Right > monitor.X + monitor.Width)
+            rect.X -= rect.Right - (monitor.X + monitor.Width);
+        if (rect.Bottom > monitor.Y + monitor.Height)
+            rect.Y -= rect.Bottom - (monitor.Y + monitor.Height);
+        if (rect.X < monitor.X)
+            rect.X = monitor.X;
+        if (rect.Y < monitor.Y)
+            rect.Y = monitor.Y;
+        return rect;
     }
 }

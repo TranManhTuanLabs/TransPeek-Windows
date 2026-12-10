@@ -34,7 +34,12 @@ internal static class OnPageSpikeLog
             if (!_headerWritten)
             {
                 _headerWritten = true;
-                header = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [Spike] TransPeek version={Version}{Environment.NewLine}";
+                // Version on its own line, blank lines above and below
+                // (Manh 2026-12-10): the log appends across builds, and
+                // a bare timestamped version line drowns among older
+                // runs — the separator makes each run's start findable
+                // at a glance.
+                header = $"{Environment.NewLine}[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [Spike] ---------- TransPeek version={Version} ----------{Environment.NewLine}{Environment.NewLine}";
             }
             File.AppendAllText(LogPath,
                 header + $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] {line}{Environment.NewLine}");

@@ -57,17 +57,17 @@ public static class WordFrameProbe
             string processName;
             try { processName = Process.GetProcessById(pid).ProcessName; }
             catch { processName = "?"; }
-            var pattern = element.Patterns.Text.PatternOrDefault;
+            var pattern = ResolveTextPattern(automation, element, pid);
             if (pattern is null)
             {
                 OnPageSpikeLog.AppendLine($"[Probe] no TextPattern pid={pid} [{processName}]");
-                return null;
+                return ParagraphFallback(paragraphRect, processName, pid, sw);
             }
             var range = pattern.RangeFromPoint(new Point(point.X, point.Y));
             if (range is null)
             {
                 OnPageSpikeLog.AppendLine($"[Probe] RangeFromPoint null pid={pid} [{processName}]");
-                return null;
+                return ParagraphFallback(paragraphRect, processName, pid, sw);
             }
             try
             {
@@ -129,6 +129,11 @@ public static class WordFrameProbe
             }
             if (raw.Count >= maxWords)
                 truncated = true;
+            if (raw.Count == 0)
+            {
+                OnPageSpikeLog.AppendLine("[Probe] no words walked");
+                return ParagraphFallback(paragraphRect, processName, pid, sw);
+            }
             sw.Stop();
             // Verdict pass: a frame is implausible when it is far off this
             // run's own typical line height or width per character —
@@ -171,6 +176,92 @@ public static class WordFrameProbe
             OnPageSpikeLog.AppendLine($"[Probe] failed: {ex.GetType().Name} {ex.Message}");
             return null;
         }
+    }
+
+    // Find a TextPattern for the point: the element itself first
+    // (Word/Notepad expose it on the leaf), then its ancestors
+    // (Chromium exposes one TextPattern for the whole page on the
+    // document — the leaf text node has none; the 10/12 company log
+    // is all "no TextPattern" on Chrome/Edge for exactly this), then
+    // the focused element (the same source the selection monitor
+    // uses). The focused pattern must belong to the same process as
+    // the point — focus may have moved since the click.
+    private static FlaUI.Core.Patterns.ITextPattern? ResolveTextPattern(
+        UIA3Automation automation, FlaUI.Core.AutomationElements.AutomationElement element, int pid)
+    {
+        FlaUI.Core.Patterns.ITextPattern? own = null;
+        try { own = element.Patterns.Text.PatternOrDefault; }
+        catch
+        {
+            // A broken pattern lookup falls through to the ancestors.
+        }
+        if (own is not null)
+            return own;
+        // Ancestor walk (FlaUI AutomationElement.Parent, raw-view
+        // walker — FlaUI source, AutomationElement.cs): the document
+        // is only a few levels up in Chromium. Bounded and guarded
+        // per step — Parent can throw on stale elements (FlaUI
+        // issue #348: Word throws "not supported" on Parent.Name).
+        var current = element;
+        for (var depth = 1; depth <= 25; depth++)
+        {
+            FlaUI.Core.AutomationElements.AutomationElement? parent;
+            try { parent = current.Parent; }
+            catch { break; }
+            if (parent is null)
+                break;
+            current = parent;
+            FlaUI.Core.Patterns.ITextPattern? ancestorPattern = null;
+            try { ancestorPattern = current.Patterns.Text.PatternOrDefault; }
+            catch { break; }
+            if (ancestorPattern is not null)
+            {
+                OnPageSpikeLog.AppendLine($"[Probe] TextPattern via ancestor depth={depth}");
+                return ancestorPattern;
+            }
+        }
+        // Focused element, same process only.
+        try
+        {
+            var focused = automation.FocusedElement();
+            if (focused is not null)
+            {
+                var focusedPid = focused.Properties.ProcessId.ValueOrDefault;
+                if (focusedPid == pid)
+                {
+                    var focusedPattern = focused.Patterns.Text.PatternOrDefault;
+                    if (focusedPattern is not null)
+                    {
+                        OnPageSpikeLog.AppendLine("[Probe] TextPattern via focused element");
+                        return focusedPattern;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Focused-element lookup failed: fall through to the paragraph fallback.
+        }
+        return null;
+    }
+
+    // No word frames could be read (no TextPattern anywhere, a null
+    // range, or an empty walk): draw the paragraph rect the chain
+    // captured at click time instead of nothing — one frame over the
+    // whole paragraph, marked degraded, so Chrome/Edge at least show
+    // the paragraph being read.
+    private static WordProbeResult? ParagraphFallback(Rectangle capturedPara, string processName, int pid, Stopwatch sw)
+    {
+        if (capturedPara.IsEmpty)
+        {
+            OnPageSpikeLog.AppendLine("[Probe] no paragraph rect for fallback");
+            return null;
+        }
+        sw.Stop();
+        var frame = new WordFrame("", capturedPara, 0, true);
+        OnPageSpikeLog.AppendLine($"[Probe] paragraph fallback rect=({capturedPara.X},{capturedPara.Y},{capturedPara.Width}x{capturedPara.Height})");
+        OnPageSpikeLog.AppendLine($"[Probe] done pid={pid} [{processName}] words=1 degraded=1 truncated=False paraRect=({capturedPara.X},{capturedPara.Y},{capturedPara.Width}x{capturedPara.Height}) durationMs={sw.Elapsed.TotalMilliseconds:F0} medianH=0 medianCharW=0.0 v={OnPageSpikeLog.Version}");
+        return new WordProbeResult(new[] { frame }, capturedPara, processName, 1, false, sw.Elapsed.TotalMilliseconds);
     }
 
     // Union of a range's line rects = the range's rect (same helper as ContinuousListenController.UnionRects).
