@@ -38,10 +38,13 @@ public static class LanguageSegmenter
     // word. Tunable; the value is a judgement call, not a measurement.
     private const int MinSegmentWords = 2;
 
-    // Vietnamese diacritics — the same set SystemSpeechService.
-    // DetectLanguage uses; keep the two in sync.
+    // Vietnamese diacritics — base letters + every tone-marked form,
+    // including the combined marks (circumflex/breve/horn + tone:
+    // ồ, ế, ầ...) the first version missed, so words like "ngồi"
+    // and "thế" classify as Vietnamese. The same set
+    // SystemSpeechService.DetectLanguage uses; keep the two in sync.
     private const string VietnameseLetters =
-        "ăâêôơưđĂÂÊÔƠƯĐàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵÀÁẢÃẠÈÉẺẼẸÌÍỈĨỊÒÓỎÕỌÙÚỦŨỤỲÝỶỸỴ";
+        "ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ";
 
     // The most common English words (frequency order). A plain ASCII
     // word in this list is English with confidence; one outside it
@@ -81,7 +84,7 @@ public static class LanguageSegmenter
         "send", "expect", "build", "stay", "fall", "cut", "reach", "kill", "remain", "suggest",
         "raise", "pass", "sell", "require", "report", "decide", "pull", "break", "receive",
         "agree", "support", "hit", "produce", "eat", "cover", "catch", "draw", "choose", "cause",
-        "provide", "things", "ways", "mat",
+        "provide", "things", "ways", "cat", "mat",
     };
 
     // Split text into language segments. A text in one language is a
@@ -98,15 +101,18 @@ public static class LanguageSegmenter
         var languages = new string?[words.Count];
         for (var i = 0; i < words.Count; i++)
             languages[i] = ClassifyWord(words[i]);
-        // Second pass: an unknown word takes the previous word's
-        // language (the voice already speaking), else the next word's,
-        // else the default — it never switches the voice on its own.
+        // Second pass: an unknown word takes the next word's language
+        // (the voice about to speak — the segmenter sees the whole
+        // paragraph, so an unknown word at a language boundary reads
+        // in the voice coming next, e.g. "xin" in "Hello xin chào..."
+        // is Vietnamese), else the previous word's, else the default
+        // — it never switches the voice on its own.
         for (var i = 0; i < words.Count; i++)
         {
             if (languages[i] is not null)
                 continue;
-            languages[i] = PreviousResolved(languages, i)
-                ?? NextResolved(languages, i)
+            languages[i] = NextResolved(languages, i)
+                ?? PreviousResolved(languages, i)
                 ?? defaultLanguage;
         }
         // Group consecutive same-language words into segments.
