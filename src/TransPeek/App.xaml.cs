@@ -249,7 +249,18 @@ public sealed partial class App : Application
                 // the last natural end only for this automatic next chunk.
                 var ok = speech is not null && await speech.SpeakAsync(text, lang, isChainContinuation: true);
                 if (ok)
+                {
                     _floatSessionText = text;
+                    // Step 1: the chain moved to a new paragraph — re-probe
+                    // it so the overlay follows the paragraph being read.
+                    // The probe point is the paragraph rect's centre; when
+                    // it misses the text the probe falls back to drawing
+                    // the paragraph rect itself.
+                    var chain = _listenChain;
+                    var para = chain?.CurrentParagraph;
+                    if (para is not null && !para.Rect.IsEmpty)
+                        _onPageSpike?.RunAsync(text, (para.Rect.X + para.Rect.Width / 2, para.Rect.Y + para.Rect.Height / 2), para.Rect);
+                }
                 return ok;
             },
             chainEnded: EndClickToListenSession,

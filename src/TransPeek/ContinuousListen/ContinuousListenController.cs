@@ -78,6 +78,12 @@ public sealed class ContinuousListenController
     /// (the original click spot, kept for the whole chain in v1).</summary>
     public (int X, int Y) IndicatorPos { get; private set; }
 
+    /// <summary>The paragraph just read (the anchor for probing the
+    /// next one below it), or null when the chain is idle — App reads
+    /// it after a chain chunk starts speaking so the overlay can
+    /// re-probe the paragraph being read (step 1).</summary>
+    public TextParagraph? CurrentParagraph => _chain.CurrentParagraph;
+
     /// <summary>Begin a chain after App spoke the first chunk: record
     /// the paragraph it came from (the probe anchor), the language
     /// (detected once, reused for the whole chain) and the indicator
