@@ -65,6 +65,14 @@ public sealed class ContinuousListenController
     // when the paragraph was a single segment that already played.
     private IReadOnlyList<LanguageSegment> _segments = [];
     private int _segmentIndex = -1;
+    // The language of the segment actually speaking right now
+    // (#331 fix): a paragraph with no confidently-classified word
+    // (codes like "H9"/"H10") inherits the voice currently in use
+    // instead of the chain default from the setting — the spec's
+    // "too-short segment keeps the current voice" applied at
+    // paragraph level. Null until the first segment of a chain
+    // speaks; cleared by StartChain.
+    private string? _lastSpokenLanguage;
 
     /// <summary>Raised when a segment starts speaking (its word range
     /// in the current paragraph): App forwards it to the on-page
@@ -121,6 +129,7 @@ public sealed class ContinuousListenController
     public void StartChain(TextParagraph paragraph, string language, (int X, int Y) indicatorPos)
     {
         _chain.Start(paragraph, language);
+        _lastSpokenLanguage = null;
         IndicatorPos = indicatorPos;
     }
 
@@ -172,6 +181,7 @@ public sealed class ContinuousListenController
             CurrentSegment = null;
             return false;
         }
+        _lastSpokenLanguage = segment.Language;
         SegmentStarted?.Invoke(segment.StartWordIndex, segment.StartWordIndex + segment.WordCount);
         return true;
     }
@@ -205,11 +215,14 @@ public sealed class ContinuousListenController
             EndChain();
             return;
         }
-        // Speak the next paragraph in the chain language. A failed
-        // speak ends the chain the same way (the session is over
-        // either way); a started one keeps the chain active, and the
-        // next SpeechEnded advances again.
-        var spoken = await _speak(nextText, _chain.Language);
+        // Speak the next paragraph in the voice currently in use (a
+        // whole-neutral paragraph inherits it — see
+        // _lastSpokenLanguage), falling back to the chain language
+        // before anything has spoken. A failed speak ends the chain
+        // the same way (the session is over either way); a started
+        // one keeps the chain active, and the next SpeechEnded
+        // advances again.
+        var spoken = await _speak(nextText, _lastSpokenLanguage ?? _chain.Language);
         if (!spoken)
             EndChain();
     }
