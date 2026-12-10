@@ -7,10 +7,10 @@
 // law — the timer never passes the segment being spoken, and a lag
 // is at most one short segment before it self-corrects). Pause
 // freezes the pointer; stop clears it. Created on the UI thread and
-// only touched from it (the DispatcherTimer lives there).
+// only touched from it (the queue timer lives there).
 
 using System.Drawing;
-using Microsoft.UI.Xaml;
+using Microsoft.UI.Dispatching;
 using TransPeek.Core.ContinuousListen;
 using TransPeek.Core.FastRead;
 
@@ -19,7 +19,17 @@ namespace TransPeek.OnPage;
 public sealed class OnPageHighlightSession
 {
     private readonly OnPageHighlightOverlay _overlay;
-    private readonly DispatcherTimer _timer = new();
+    // The word pointer's clock (this round: a queue timer bound to
+    // the overlay window's queue — the old DispatcherTimer never
+    // fired on the company machine, so the pointer only moved on
+    // segment-boundary snaps and single-segment Word paragraphs
+    // froze at word 0; log #361 shows no tick line in 26 sessions).
+    private readonly DispatcherQueueTimer _timer;
+    // First-tick + first-failure witnesses (this round): one line
+    // each per session, so the next company log proves the timer
+    // fires — or shows exactly where it dies.
+    private bool _firstTickLogged;
+    private bool _tickFailedLogged;
     private TokenIndexMap? _map;
     private WordProbeResult? _probe;
     // Probe word index where the spoken text starts (the probe walks
@@ -74,7 +84,14 @@ public sealed class OnPageHighlightSession
     public OnPageHighlightSession(OnPageHighlightOverlay overlay)
     {
         _overlay = overlay;
-        _timer.Tick += OnTick;
+        // Explicit queue binding (this round): the timer is created
+        // from the overlay window's own DispatcherQueue, not from
+        // whatever thread happens to construct the session — the
+        // implicit thread capture of the old DispatcherTimer is
+        // what the #361 diagnosis could not rule out.
+        _timer = overlay.DispatcherQueue.CreateTimer();
+        _timer.IsRepeating = true;
+        _timer.Tick += (_, _) => OnTick();
     }
 
     // Start following a paragraph: build its sentence map, align the
@@ -97,6 +114,8 @@ public sealed class OnPageHighlightSession
         _lastLoggedSentence = -1;
         _lastGuardReason = "";
         _pointerPastProbeLogged = false;
+        _firstTickLogged = false;
+        _tickFailedLogged = false;
         _segmentEnd = int.MaxValue;
         _started = true;
         _framesValid = true;
@@ -117,6 +136,10 @@ public sealed class OnPageHighlightSession
         RefreshInterval();
         OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords}");
         _timer.Start();
+        // Timer witness (this round): proves Start() actually left
+        // the timer running — the #361 log showed IsRunning false
+        // mid-session with no Stop in between.
+        OnPageSpikeLog.AppendLine($"[Spike] highlight timer running={_timer.IsRunning} intervalMs={_timer.Interval.TotalMilliseconds}");
         _sentenceIndex = _map.TotalWords == 0 ? -1 : _map.SentenceIndexForWord(0);
         UpdateHighlight();
     }
@@ -234,7 +257,7 @@ public sealed class OnPageHighlightSession
     // Resume the timer from the frozen pointer.
     public void Resume()
     {
-        if (_started && !_timer.IsEnabled)
+        if (_started && !_timer.IsRunning)
             _timer.Start();
     }
 
@@ -246,6 +269,8 @@ public sealed class OnPageHighlightSession
         _framesValid = true;
         _lastGuardReason = "";
         _pointerPastProbeLogged = false;
+        _firstTickLogged = false;
+        _tickFailedLogged = false;
         _timer.Stop();
         _map = null;
         _probe = null;
@@ -304,7 +329,7 @@ public sealed class OnPageHighlightSession
             // the voice by this many words in the last segment. Only
             // logged once the timer is running — the pending boundary
             // applied at Start is a start position, not a lag.
-            if (_timer.IsEnabled && snapped > 0)
+            if (_timer.IsRunning && snapped > 0)
                 OnPageSpikeLog.AppendLine($"[Spike] highlight resync snap=+{snapped} words");
             var sentence = _map.SentenceIndexForWord(_wordIndex);
             if (sentence != _sentenceIndex)
@@ -320,31 +345,52 @@ public sealed class OnPageHighlightSession
     // (its boundary moves the end on). The word fill + underline
     // follow the pointer, so redraw on every tick (bước 3); the
     // sentence index is the sentence holding the new word.
-    private void OnTick(object? sender, object e)
+    private void OnTick()
     {
-        if (!_started || _map is null)
-            return;
-        if (_wordIndex + 1 >= _segmentEnd)
+        // A tick that throws must leave a trace (this round): the old
+        // timer died silently on the company machine, so a failure
+        // here is logged once per session instead of vanishing.
+        try
         {
-            // The pointer reached the segment end before the voice
-            // did — the timer is fast for this segment. Logged once
-            // per segment (the flag clears at the next boundary), so
-            // the next log round can tell fast from slow: steady
-            // waiting means lower the base rate, steady snaps mean
-            // raise it.
-            if (!_waitingAtEnd)
+            if (!_started || _map is null)
+                return;
+            // First tick (this round): proves the queue timer actually
+            // fires — the old DispatcherTimer never did (log #361).
+            if (!_firstTickLogged)
             {
-                _waitingAtEnd = true;
-                OnPageSpikeLog.AppendLine("[Spike] highlight waiting at segment end");
+                _firstTickLogged = true;
+                OnPageSpikeLog.AppendLine($"[Spike] highlight first tick word={_wordIndex}");
             }
-            return;
+            if (_wordIndex + 1 >= _segmentEnd)
+            {
+                // The pointer reached the segment end before the voice
+                // did — the timer is fast for this segment. Logged once
+                // per segment (the flag clears at the next boundary), so
+                // the next log round can tell fast from slow: steady
+                // waiting means lower the base rate, steady snaps mean
+                // raise it.
+                if (!_waitingAtEnd)
+                {
+                    _waitingAtEnd = true;
+                    OnPageSpikeLog.AppendLine("[Spike] highlight waiting at segment end");
+                }
+                return;
+            }
+            _waitingAtEnd = false;
+            _wordIndex++;
+            var sentence = _map.SentenceIndexForWord(_wordIndex);
+            if (sentence != _sentenceIndex)
+                _sentenceIndex = sentence;
+            UpdateHighlight();
         }
-        _waitingAtEnd = false;
-        _wordIndex++;
-        var sentence = _map.SentenceIndexForWord(_wordIndex);
-        if (sentence != _sentenceIndex)
-            _sentenceIndex = sentence;
-        UpdateHighlight();
+        catch (Exception ex)
+        {
+            if (!_tickFailedLogged)
+            {
+                _tickFailedLogged = true;
+                OnPageSpikeLog.AppendLine($"[Spike] highlight tick failed: {ex.GetType().Name} {ex.Message}");
+            }
+        }
     }
 
     // Why the word layer is off (this round), "" while drawing: one
