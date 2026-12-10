@@ -12,7 +12,7 @@
 // passes the hit test within the same thread, so clicks stuck on Word/
 // Chrome; reverted in build #319). The remaining grey tint over the
 // paragraph area is the next step (region-limited blur under the
-// highlight strips). The window is sized to the paragraph area only
+// highlight strips — SetBlurRegion, build #319). The window is sized to the
 // (build #314): with blur-behind back on, a full-monitor window veils
 // the whole screen (#311) — a paragraph-sized one only veils the text
 // being read. The frames are drawn in DIPs, converted from the probe's
@@ -94,6 +94,12 @@ public sealed partial class OnPageHighlightOverlay : Window
     // frames, same fill colour — only the drawing changes.
     public int ShowFrames(IReadOnlyList<WordFrame> frames, Rectangle windowBounds)
     {
+        // Apply transparency here, not only on Loaded: SetBlurRegion below
+        // must run after the whole-window blur is enabled, and the Loaded
+        // handler could otherwise run after it and reset the blur to the
+        // whole window. MakeTransparent is idempotent per HWND, so the
+        // Loaded handler later becomes a no-op backstop.
+        ApplyClickThroughTransparency();
         var scale = WindowHelpers.DpiScale(this);
         WindowHelpers.MoveAndResize(this, windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height);
         FrameCanvas.Children.Clear();
@@ -119,6 +125,12 @@ public sealed partial class OnPageHighlightOverlay : Window
             }
         }
         var strips = MergeLineStrips(dips);
+        // Region-limited blur (build #319): confine the glass to the
+        // highlight strips — outside them DWM uses the window's alpha,
+        // so the backdrop shows through unmodified instead of
+        // grey-tinted. Applied on every segment (the strips move).
+        var blurRegionOk = TransparentWindow.SetBlurRegion(this, strips, scale);
+        OnPageSpikeLog.AppendLine($"[Overlay] blur region strips={strips.Count} ok={blurRegionOk}");
         foreach (var strip in strips)
             AddStrip(strip, 0x4D);
         // Anchor word on top of its strip, stronger (it composites over

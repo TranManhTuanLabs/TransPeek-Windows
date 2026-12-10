@@ -137,7 +137,8 @@ internal static class TransparentWindow
             // the file header). On Win8+ this call produces NO blur
             // effect (Microsoft Learn, DWM Blur Behind Overview) —
             // it only makes DWM honour the window's alpha, and the
-            // composition veils the backdrop grey.
+            // composition veils the backdrop grey. The overlay narrows
+            // that veil to the highlight strips with SetBlurRegion below.
             if (enableBlurBehind)
             {
                 var blurBehind = new NativeMethods.DWM_BLURBEHIND
@@ -181,6 +182,70 @@ internal static class TransparentWindow
         catch
         {
             return false;
+        }
+    }
+
+    // Region-limited blur (on-page overlay only, build #319): confine the
+    // DWM blur to the highlight strips, so the glass veil — the grey tint
+    // over the whole paragraph window in #311/#314/#316 — only darkens the
+    // backdrop UNDER the highlight fill, where it is invisible. Outside
+    // the region DWM uses the window's alpha channel instead (Microsoft
+    // Learn, DWM Blur Behind Overview), so alpha-0 pixels stay fully
+    // transparent. The strips arrive in DIPs relative to the window
+    // origin; the region is in client-area physical pixels (the window
+    // is frameless, so client origin == window origin). The region is
+    // owned by the caller and is freed as soon as the call returns
+    // (Microsoft Learn, DwmEnableBlurBehindWindow), so it is deleted in
+    // a finally. Returns false when the window has no handle yet. Call
+    // after every ShowFrames (the strips move with each segment); an
+    // empty strip list clears the blur to nowhere, leaving the whole
+    // window transparent.
+    public static bool SetBlurRegion(Window window, IReadOnlyList<(double Left, double Top, double Right, double Bottom)> strips, double scale)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd == IntPtr.Zero)
+            return false;
+        IntPtr region = IntPtr.Zero;
+        try
+        {
+            // One rect per strip, OR-ed together; an empty list leaves an
+            // empty region (no blur anywhere — the whole window stays
+            // transparent instead of showing a stale strip's veil).
+            region = NativeMethods.CreateRectRgn(0, 0, 0, 0);
+            if (region == IntPtr.Zero)
+                return false;
+            foreach (var strip in strips)
+            {
+                // Round outward so the blur fully covers under the
+                // highlight; a sub-pixel rim past the fill is invisible.
+                var left = (int)Math.Floor(strip.Left * scale);
+                var top = (int)Math.Floor(strip.Top * scale);
+                var right = (int)Math.Ceiling(strip.Right * scale);
+                var bottom = (int)Math.Ceiling(strip.Bottom * scale);
+                var rect = NativeMethods.CreateRectRgn(left, top, Math.Max(right, left + 1), Math.Max(bottom, top + 1));
+                if (rect == IntPtr.Zero)
+                    continue;
+                try
+                {
+                    NativeMethods.CombineRgn(region, region, rect, NativeMethods.RGN_OR);
+                }
+                finally
+                {
+                    NativeMethods.DeleteObject(rect);
+                }
+            }
+            var blurBehind = new NativeMethods.DWM_BLURBEHIND
+            {
+                dwFlags = NativeMethods.DWM_BB_ENABLE | NativeMethods.DWM_BB_BLURREGION,
+                fEnable = true,
+                hRgnBlur = region,
+            };
+            return NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind) == 0;
+        }
+        finally
+        {
+            if (region != IntPtr.Zero)
+                NativeMethods.DeleteObject(region);
         }
     }
 

@@ -137,6 +137,19 @@ internal static class NativeMethods
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr CreateEllipticRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
 
+    // Region-limited blur (on-page overlay, build #319): CreateRectRgn
+    // builds one rect of the blur region, CombineRgn ORs them together
+    // (Microsoft Learn, DWM Blur Behind Overview — the blur applies only
+    // inside hRgnBlur; outside it the window's alpha is used). The region
+    // is in physical pixels, in client-area coordinates. (wingdi.h,
+    // Gdi32.dll — same pattern as CreateEllipticRgn above.)
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern IntPtr CreateRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern int CombineRgn(IntPtr hrgnDest, IntPtr hrgnSrc1, IntPtr hrgnSrc2, int fnCombineMode);
+    public const int RGN_OR = 2;
+
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOSIZE = 0x0001;
@@ -433,6 +446,7 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.Bool)] public bool fTransitionOnMaximized;
     }
     public const uint DWM_BB_ENABLE = 0x1;
+    public const uint DWM_BB_BLURREGION = 0x2; // DWM Blur Behind Constants (Microsoft Learn)
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hWnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
