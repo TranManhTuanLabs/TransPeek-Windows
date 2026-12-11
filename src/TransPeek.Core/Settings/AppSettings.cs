@@ -177,9 +177,27 @@ public sealed class AppSettings
     /// <summary>Id of the chosen Vietnamese voice, or null/empty for
     /// the system default Vietnamese voice.</summary>
     public string? VietnameseVoiceId { get; set; }
-    /// <summary>Default speech rate (0.5 - 2.0, 1.0 = normal). The
-    /// SpeechSynthesizer rate.</summary>
-    public double SpeechRate { get; set; } = 1.0;
+    /// <summary>Default speech rate (0.5 - 4.0, 1.0 = normal). The
+    /// SpeechSynthesizer rate. Default 1.25x (Manh 2026-12-11: 1.0x
+    /// felt slow; 1.2x is not a step in the speed lists, 1.25x is
+    /// the nearest one).</summary>
+    private double _speechRate = 1.25;
+    public double SpeechRate
+    {
+        get => _speechRate;
+        set
+        {
+            if (Math.Abs(_speechRate - value) > 0.001)
+            {
+                _speechRate = value;
+                SpeechRateChanged?.Invoke();
+            }
+        }
+    }
+    // Raised when SpeechRate changes (any writer): the Read sliders
+    // and the Settings slider follow the latest value instead of
+    // keeping their stale position (Manh 2026-12-11: two-way sync).
+    public event Action? SpeechRateChanged;
     /// <summary>Read the source text aloud automatically after a
     /// translation finishes.</summary>
     public bool AutoPlaySource { get; set; } = false;
