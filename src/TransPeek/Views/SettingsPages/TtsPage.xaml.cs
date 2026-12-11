@@ -613,10 +613,10 @@ public sealed partial class TtsPage : Page
     }
 
     // The color well's flyout: the native ColorPicker, no opacity
-    // (spec §3) and no hex typing (spec §1 — swatches + picker only).
-    // Picking updates the setting + the row live; the save happens
-    // once when the flyout closes (a drag would otherwise write
-    // settings.json on every step).
+    // (spec §3); hex input visible so a #RRGGBB value can be typed
+    // or pasted (Manh 2026-12-11). Picking updates the setting +
+    // the row live; the save happens once when the flyout closes
+    // (a drag would otherwise write settings.json on every step).
     private Flyout BuildColorPickerFlyout(HighlightLayer layer, Func<HighlightRowControls?> getHolder)
     {
         var defaultColor = OnPageHighlightStyle.ColorOf(layer.DefaultHex, 0, 0, 0);
@@ -624,7 +624,7 @@ public sealed partial class TtsPage : Page
         {
             Color = OnPageHighlightStyle.ColorOf(layer.GetHex(), defaultColor.R, defaultColor.G, defaultColor.B),
             IsAlphaEnabled = false,
-            IsHexInputVisible = false,
+            IsHexInputVisible = true,
             IsColorChannelTextInputVisible = false,
             IsAlphaTextInputVisible = false,
             IsColorSliderVisible = true,
