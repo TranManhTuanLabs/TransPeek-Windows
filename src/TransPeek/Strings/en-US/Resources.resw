@@ -610,6 +610,18 @@
   <data name="Settings.Tts.LanguagePackNote.Text" xml:space="preserve">
     <value>Voices also come from Windows language packs. To add one, open Windows Settings → Time &amp; language → Language &amp; region → Add a language, then click Refresh to see it here.</value>
   </data>
+  <data name="Settings.Tts.ListeningLanguages.Text" xml:space="preserve">
+    <value>Listening languages</value>
+  </data>
+  <data name="Settings.Tts.ListeningLanguagesNote.Text" xml:space="preserve">
+    <value>The voice switches automatically between these languages while listening and reading. Turn both off to keep one voice.</value>
+  </data>
+  <data name="Settings.Tts.ListeningEnglish.Header" xml:space="preserve">
+    <value>English</value>
+  </data>
+  <data name="Settings.Tts.ListeningVietnamese.Header" xml:space="preserve">
+    <value>Vietnamese</value>
+  </data>
   <data name="Settings.Tts.Test.Text" xml:space="preserve">
     <value>Test</value>
   </data>

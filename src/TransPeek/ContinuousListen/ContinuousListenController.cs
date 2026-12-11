@@ -185,7 +185,8 @@ public sealed class ContinuousListenController
     /// of a session and Chain for a chain paragraph.</summary>
     public async Task<bool> SpeakSegmentsAsync(string text, string defaultLanguage, SegmentGapKind firstGapKind)
     {
-        var segmentation = LanguageSegmenter.Segment(text, defaultLanguage);
+        var segmentation = LanguageSegmenter.Segment(
+            text, defaultLanguage, App.Settings.EffectiveListeningLanguages());
         _segments = segmentation.Segments;
         _segmentIndex = -1;
         CurrentSegment = null;

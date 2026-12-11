@@ -10,6 +10,7 @@
 // vault is a post-v0.1 task; until then the file is per-user
 // (%LOCALAPPDATA%) and the risk is stated in Settings UI + README.
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TransPeek.Core.Dictionary;
@@ -204,6 +205,21 @@ public sealed class AppSettings
     /// <summary>Read the translation aloud automatically after a
     /// translation finishes.</summary>
     public bool AutoPlayTranslation { get; set; } = false;
+    /// <summary>Languages the voice may auto-switch between while
+    /// listening/reading (auto-switch Layer 2, mac parity). Null =
+    /// not chosen yet (English + system language); an empty list =
+    /// no auto-switching, one voice.</summary>
+    public List<string>? ListeningLanguages { get; set; }
+
+    // The effective auto-switch set: the chosen languages, or
+    // English + the system language when not chosen yet.
+    public List<string> EffectiveListeningLanguages()
+    {
+        if (ListeningLanguages is not null)
+            return ListeningLanguages;
+        var system = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        return system == "en" ? ["en"] : ["en", system];
+    }
 
     // --- Fast Read / RSVP (feature/fast-read-rsvp) ---
     /// <summary>What a click on the float icon does: "Speak" (read the

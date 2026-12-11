@@ -57,6 +57,9 @@ public sealed partial class TtsPage : Page
         AutoPlayTranslationToggle.IsOn = s.AutoPlayTranslation;
         PopulateVoices(EnglishVoiceCombo, "en", s.EnglishVoiceId);
         PopulateVoices(VietnameseVoiceCombo, "vi", s.VietnameseVoiceId);
+        var listening = s.EffectiveListeningLanguages();
+        ListeningEnglishToggle.IsOn = listening.Contains("en");
+        ListeningVietnameseToggle.IsOn = listening.Contains("vi");
         TestLanguageCombo.SelectedIndex = 0;
         BuildHighlightColors();
         _loading = false;
@@ -184,6 +187,21 @@ public sealed partial class TtsPage : Page
     private void OnAutoPlayTranslationToggled(object sender, RoutedEventArgs e)
     {
         App.Settings.AutoPlayTranslation = AutoPlayTranslationToggle.IsOn;
+        Save();
+    }
+
+    // Listening languages: write the explicit chosen set (both off
+    // = empty list = no auto-switching, one voice).
+    private void OnListeningLanguageToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+        var chosen = new List<string>();
+        if (ListeningEnglishToggle.IsOn)
+            chosen.Add("en");
+        if (ListeningVietnameseToggle.IsOn)
+            chosen.Add("vi");
+        App.Settings.ListeningLanguages = chosen;
         Save();
     }
 
