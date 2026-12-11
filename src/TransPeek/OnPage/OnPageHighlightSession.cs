@@ -137,6 +137,7 @@ public sealed class OnPageHighlightSession
         _currentWpm = 0;
         RefreshInterval();
         OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
+        LogHighlightStructure();
         _timer.Start();
         // Timer witness (this round): proves Start() actually left
         // the timer running — the #361 log showed IsRunning false
@@ -478,9 +479,65 @@ public sealed class OnPageHighlightSession
         if (_sentenceIndex != _lastLoggedSentence)
         {
             _lastLoggedSentence = _sentenceIndex;
-            OnPageSpikeLog.AppendLine($"[Spike] highlight word={_wordIndex} sentence={_sentenceIndex} wordDrawn={!wordRect.IsEmpty}");
+            var cluster = ClusterContaining(range);
+            OnPageSpikeLog.AppendLine(
+                $"[Highlight] word={_wordIndex} sentence={_sentenceIndex}/{_map.Sentences.Count} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\" cluster={cluster} sentenceFrames={sentenceFrames.Count} wordDrawn={!wordRect.IsEmpty} clusterDrawn={!clusterRect.IsEmpty}");
         }
         _overlay.UpdateHighlight(new HighlightFrame(sentenceFrames, wordRect, clusterRect, lineRect));
+    }
+
+    // Highlight structure log (Manh 2026-12-12): the paragraph's
+    // sentences and clusters with word ranges and previews, plus
+    // which layers are shown — so a sent log shows exactly what
+    // each layer should paint, no eyeballing needed.
+    private void LogHighlightStructure()
+    {
+        if (_map is null)
+            return;
+        var s = App.Settings;
+        OnPageSpikeLog.AppendLine(
+            $"[Highlight] paragraph words={_map.TotalWords} sentences={_map.Sentences.Count} clusters={_clusters?.Count ?? 0} layers: underline={s.HighlightUnderlineShown} line={s.HighlightLineShown} word={s.HighlightWordShown} sentence={s.HighlightSentenceShown} paragraph={s.HighlightParagraphShown} block={s.HighlightBlockShown}");
+        for (var i = 0; i < _map.Sentences.Count; i++)
+        {
+            var range = _map.Sentences[i];
+            OnPageSpikeLog.AppendLine(
+                $"[Highlight] sentence {i} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\"");
+        }
+        if (_clusters is not null)
+        {
+            for (var i = 0; i < _clusters.Count; i++)
+            {
+                var range = _clusters[i];
+                OnPageSpikeLog.AppendLine(
+                    $"[Highlight] cluster {i} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\"");
+            }
+        }
+    }
+
+    // Which cluster (index + word range) holds a sentence range,
+    // for the sentence-change log line.
+    private string ClusterContaining(TokenRange sentence)
+    {
+        if (_clusters is null)
+            return "none";
+        for (var i = 0; i < _clusters.Count; i++)
+        {
+            var cluster = _clusters[i];
+            if (sentence.StartWordIndex >= cluster.StartWordIndex
+                && sentence.StartWordIndex < cluster.StartWordIndex + cluster.WordCount)
+                return $"{i}/{_clusters.Count} words={cluster.StartWordIndex}-{cluster.StartWordIndex + cluster.WordCount - 1}";
+        }
+        return "none";
+    }
+
+    // Short text preview of a word range for log lines.
+    private string Preview(TokenRange range)
+    {
+        if (_map is null)
+            return "";
+        var text = string.Join(" ", _map.Words
+            .Skip(range.StartWordIndex).Take(range.WordCount));
+        return text.Length <= 60 ? text : text[..60] + "…";
     }
 
     // The probed frames of a word range (physical px), skipping empty
