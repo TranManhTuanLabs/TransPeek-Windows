@@ -177,9 +177,27 @@ public sealed class AppSettings
     /// <summary>Id of the chosen Vietnamese voice, or null/empty for
     /// the system default Vietnamese voice.</summary>
     public string? VietnameseVoiceId { get; set; }
-    /// <summary>Default speech rate (0.5 - 2.0, 1.0 = normal). The
-    /// SpeechSynthesizer rate.</summary>
-    public double SpeechRate { get; set; } = 1.0;
+    /// <summary>Default speech rate (0.5 - 4.0, 1.0 = normal). The
+    /// SpeechSynthesizer rate. Default 1.25x (Manh 2026-12-11: 1.0x
+    /// felt slow; 1.2x is not a step in the speed lists, 1.25x is
+    /// the nearest one).</summary>
+    private double _speechRate = 1.25;
+    public double SpeechRate
+    {
+        get => _speechRate;
+        set
+        {
+            if (Math.Abs(_speechRate - value) > 0.001)
+            {
+                _speechRate = value;
+                SpeechRateChanged?.Invoke();
+            }
+        }
+    }
+    // Raised when SpeechRate changes (any writer): the Read sliders
+    // and the Settings slider follow the latest value instead of
+    // keeping their stale position (Manh 2026-12-11: two-way sync).
+    public event Action? SpeechRateChanged;
     /// <summary>Read the source text aloud automatically after a
     /// translation finishes.</summary>
     public bool AutoPlaySource { get; set; } = false;
@@ -256,6 +274,35 @@ public sealed class AppSettings
     /// after resize (0 = auto: 70% x 55% of the work area, min 880x550).</summary>
     public double RsvpWindowWidth { get; set; } = 0;
     public double RsvpWindowHeight { get; set; } = 0;
+
+    // --- Highlight colors (on-page overlay, steps 1-5; spec
+    // HIGHLIGHT_COLORS_UX_SPEC §2-§3) ---
+    // Layer colors as #RRGGBB strings (opacity is fixed per layer:
+    // fills 0.30, underline + vertical line solid — never stored, so
+    // no opacity setting exists). A bad hex (only possible by editing
+    // settings.json by hand) falls back to the layer's default when
+    // read. Shown flags default per spec, EXCEPT Block + Line: step 1
+    // already ships them ON (the block fill + vertical line are the
+    // step-1 drawing), so their defaults stay ON here — the spec
+    // says OFF, see TASK_QUEUE (branch feature/onpage-highlight).
+    public string HighlightUnderlineHex { get; set; } = "#5666F0";
+    public string HighlightLineHex { get; set; } = "#8CBFFF";
+    public string HighlightWordHex { get; set; } = "#5666F0";
+    public string HighlightSentenceHex { get; set; } = "#ABB3FE";
+    public string HighlightParagraphHex { get; set; } = "#FFC2D1";
+    public string HighlightBlockHex { get; set; } = "#BFF2B3";
+    public bool HighlightUnderlineShown { get; set; } = true;
+    public bool HighlightLineShown { get; set; } = true;
+    public bool HighlightWordShown { get; set; } = true;
+    public bool HighlightSentenceShown { get; set; } = false;
+    public bool HighlightParagraphShown { get; set; } = false;
+    public bool HighlightBlockShown { get; set; } = true;
+    /// <summary>Which unit the vertical bar follows: "Sentence"
+    /// (default), "Paragraph" (its cluster) or "Block".</summary>
+    public string HighlightLineFollows { get; set; } = "Sentence";
+    /// <summary>Hide the overlay while the paragraph moves (scroll /
+    /// window move), re-show when it stands still (default ON).</summary>
+    public bool HighlightHideWhileScrolling { get; set; } = true;
 
     // --- Focus & Rest (feature/focus-timer-decor, mac parity) ---
     /// <summary>Pomodoro work length in minutes (5-60, default 25).

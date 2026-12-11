@@ -36,11 +36,14 @@ public sealed class ContinuousListenChain
     // §367-380, ContinuousSpeakController.nextBlock). Points become
     // pixels at 1pt = 4/3px at 96 DPI (100%), scaled by the display's
     // DPI scale — so [4, 24, 48, 80]pt is [5, 32, 64, 107]px at 100%.
-    // Four increasing offsets (not one): the gap to the next paragraph
-    // varies (tight lines vs. a blank line vs. a heading), so the
-    // probe climbs until a paragraph turns up or the ladder runs out
-    // (end of page).
-    private static readonly double[] NextParagraphProbeOffsetsPt = { 4, 24, 48, 80 };
+    // Densified (this round): the Mac ladder's rungs are 27-43px
+    // apart, so a 30px Word bullet can fall between two rungs — the
+    // first rung lands in the gap above it, the next below it, and
+    // the chain skips the bullet (company log #349: pass 1 skipped
+    // y=407 and y=497, pass 2 read them). The near rungs are now
+    // 11-21px apart (under a 30px line height), the far rungs stay
+    // sparse (blank lines / headings need the reach, not density).
+    private static readonly double[] NextParagraphProbeOffsetsPt = { 4, 12, 24, 40, 56, 80 };
 
     // Probe inset inside the paragraph rect's LEFT edge, in physical
     // pixels (not scaled with DPI — a few pixels inside the first
@@ -72,14 +75,37 @@ public sealed class ContinuousListenChain
         IsActive = true;
     }
 
+    /// <summary>Refresh the current paragraph's rect to where it is
+    /// NOW (this round): the chain probes below this rect for the
+    /// next paragraph, so a rect captured when reading started goes
+    /// stale the moment the page scrolls — probing below it catches
+    /// the paragraph at the scroll position instead of the next one
+    /// in the document (company log #349). The caller feeds the live
+    /// rect (the overlay spike's anchor rect) on every advance. An
+    /// empty rect is ignored (the paragraph is off-screen — the
+    /// caller waits instead of probing a stale rect). No-op when
+    /// idle.</summary>
+    public bool UpdateCurrentRect(Rectangle rect)
+    {
+        if (!IsActive || CurrentParagraph is null || rect.IsEmpty)
+            return false;
+        CurrentParagraph = new TextParagraph(CurrentParagraph.Text, rect);
+        return true;
+    }
+
     /// <summary>Offer a probed candidate paragraph: when it is a NEW
     /// paragraph (see IsNewParagraph), record it as current and return
     /// its text to speak; otherwise return null and leave the current
     /// paragraph alone (the caller tries the next probe offset). A
-    /// null candidate (no paragraph at that point) also returns null.</summary>
+    /// null candidate (no paragraph at that point) also returns null.
+    /// A degenerate rect (a line or a point, not a paragraph — company
+    /// log #349: the chain once accepted a 1x1 rect) is rejected the
+    /// same way: it is never a paragraph to read.</summary>
     public string? AcceptCandidate(TextParagraph? candidate)
     {
         if (!IsActive || candidate is null)
+            return null;
+        if (candidate.Rect.Width <= 1 || candidate.Rect.Height <= 1)
             return null;
         if (!IsNewParagraph(CurrentParagraph?.Text, candidate.Text))
             return null;

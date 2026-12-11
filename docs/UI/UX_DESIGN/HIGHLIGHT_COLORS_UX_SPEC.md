@@ -44,7 +44,9 @@ Mỗi hàng, từ trái sang phải:
 
 Dưới mỗi hàng: **6 preset swatch** (hình tròn): bấm 1 cái là đổi màu
 lớp đó ngay. Màu hiện tại có vòng đậm để thấy preset nào (nếu có) đang
-dùng. Bộ preset gồm các màu của 6 lớp (theo mac); không nhập hex tay.
+dùng. The presets hold the 6 layer colors (per mac). Hex can also be
+typed or pasted in the color picker flyout (the picker's hex field,
+not the row's hex label) — Manh 2026-12-11.
 
 Chỉ dưới hàng Vertical line: picker **"Line follows"** (xem §4):
 Sentence / Paragraph / Block.
@@ -134,9 +136,12 @@ che nhau; vạch và gạch chân đặc nên đọc rõ trên cùng.
 - **Opacity cố định, không chỉnh được.** Fill luôn 0.30, vạch luôn đặc
   (1.0) — picker không có chỉnh opacity, không lưu opacity. Fill đặc
   hoàn toàn sẽ che chữ, vạch phải đọc như dấu mốc chứ không phải vết mờ.
-- **Hex chỉ hiển thị.** Chữ hex cạnh well cho biết giá trị hiện tại;
-  đổi màu bằng well (panel màu hệ thống) hoặc swatch preset, không bao
-  giờ gõ hex tay.
+- **Hex field lives in the picker.** The hex text next to the well
+  only shows the current value; change the color with the well
+  (system color panel), a preset swatch, or the hex field inside the
+  color picker (type or paste #RRGGBB) — Manh 2026-12-11. No guard
+  against a bad pick: Reset or a preset swatch is the way back — no
+  block or extra confirmation when typing hex.
 - **Cụm (paragraph) là nhóm câu quanh câu đang đọc, tách theo ranh giới
   đoạn.** Controller tách text của block thành đoạn tại: dòng trống (2+
   lần xuống dòng giữa các câu), 1 lần xuống dòng (1), hoặc câu sau thụt

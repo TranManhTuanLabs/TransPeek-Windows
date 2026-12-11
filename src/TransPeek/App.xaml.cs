@@ -29,6 +29,7 @@ using TransPeek.Core.Translation;
 using TransPeek.FastRead;
 using TransPeek.FocusTimer;
 using TransPeek.Interop;
+using TransPeek.OnPage;
 using TransPeek.Services;
 using TransPeek.Views;
 using Windows.Graphics;
@@ -112,6 +113,12 @@ public sealed partial class App : Application
     /// handler, and cancels it from every stop path (StopFloatSession).
     /// Null only before OnLaunched runs.</summary>
     private ContinuousListenController? _listenChain;
+    /// <summary>On-page highlight spike (bước 0, nhánh feature/onpage-highlight):
+    /// probes word frames + shows the overlay. Created once at startup (after
+    /// _listenChain); App runs it after a click-to-listen session starts and
+    /// hides it when the session ends. Never touches the speak chain — a probe
+    /// failure only logs. Null only before OnLaunched runs.</summary>
+    private OnPageSpike? _onPageSpike;
     /// <summary>The paragraph containing _lastSelection (text +
     /// rect), captured at SELECTION/HOVER time by the monitors — the
     /// continuous-listen probe anchor. Null / empty when no paragraph
@@ -235,17 +242,62 @@ public sealed partial class App : Application
         _listenChain = new ContinuousListenController(
             speak: async (text, lang) =>
             {
+                // Bước 2: a chain paragraph speaks as language
+                // segments (one utterance per language run) — the
+                // chain continuation gap is logged for its first
+                // segment, the rest log as segment continuations.
+                var chain = _listenChain;
+                var ok = chain is not null && await chain.SpeakSegmentsAsync(text, lang, SegmentGapKind.Chain);
+                if (ok)
+                {
+                    _floatSessionText = text;
+                    // Step 1: the chain moved to a new paragraph — re-probe
+                    // it so the overlay follows the paragraph being read.
+                    // The probe point is the paragraph rect's centre; when
+                    // it misses the text the probe falls back to drawing
+                    // the paragraph rect itself.
+                    var para = chain?.CurrentParagraph;
+                    if (para is not null && !para.Rect.IsEmpty)
+                        _onPageSpike?.RunAsync(text, (para.Rect.X + para.Rect.Width / 2, para.Rect.Y + para.Rect.Height / 2), para.Rect);
+                }
+                return ok;
+            },
+            speakSegment: async (text, lang, gapKind) =>
+            {
                 // Capture to a local first: the compiler only tracks
                 // null-state for locals across an await, not for a
                 // field that another thread could clear mid-await.
                 var speech = _iconSpeech;
-                var ok = speech is not null && await speech.SpeakAsync(text, lang);
-                if (ok)
-                    _floatSessionText = text;
-                return ok;
+                return speech is not null && await speech.SpeakAsync(
+                    text, lang,
+                    isChainContinuation: gapKind == SegmentGapKind.Chain,
+                    isSegmentContinuation: gapKind == SegmentGapKind.Segment);
             },
             chainEnded: EndClickToListenSession,
-            getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0);
+            getDpiScale: () => _hiddenWindow is { } w ? WindowHelpers.DpiScale(w) : 1.0,
+            // Chain live rect + anchor (this round): the spike is
+            // created AFTER the controller (below), so these lambdas
+            // read the field at CALL time, not at construction time.
+            getCurrentParagraphRect: () => _onPageSpike is { } s ? s.CurrentParagraphRect : Rectangle.Empty,
+            getAnchorRange: () => _onPageSpike?.AnchorRange,
+            getOverlayHiddenForScroll: () => _onPageSpike?.IsOverlayHiddenForScroll == true);
+        // Bước 2: a segment starting re-syncs the highlight timer to
+        // its boundary (the timer never passes the segment speaking).
+        _listenChain.SegmentStarted += (startWord, endWordExclusive) =>
+            _onPageSpike?.SetSegmentBoundary(startWord, endWordExclusive);
+        // On-page highlight spike (bước 0): the probe runs after a session
+        // starts (StartClickToListenAsync) and the overlay hides when it ends.
+        _onPageSpike = new OnPageSpike();
+        // A pending chain advance (the paragraph was off-screen) retries
+        // when the spike re-shows the paragraph — guarded by
+        // HasPendingAdvance, so a normal mid-paragraph re-show never
+        // advances the chain.
+        _onPageSpike.ParagraphReshown += () =>
+        {
+            var chain = _listenChain;
+            if (chain is not null && chain.HasPendingAdvance)
+                _ = chain.RetryPendingAdvanceAsync();
+        };
         // The session ending on its own (the unit finished): for a chain,
         // advance to the next paragraph instead of ending the session;
         // otherwise hide the indicator and clear the session text. A
@@ -342,6 +394,23 @@ public sealed partial class App : Application
                 }
                 catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
             },
+            diagnoseOpenOnPageLog: () =>
+            {
+                // Open onpage-spike.log in its default viewer (Notepad)
+                // so Manh can read / send the probe + overlay + gap
+                // lines. Same pattern as windows.log above; the file
+                // does not exist until a click-to-listen session runs
+                // on another app.
+                var path = OnPageSpikeLog.LogPath;
+                try
+                {
+                    if (File.Exists(path))
+                        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+                    else
+                        _toast?.Show(AppStrings.Get("App.Toast.NoOnPageLog", "onpage-spike.log does not exist yet — listen to something on another app first."));
+                }
+                catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
+            },
             diagnoseOpenCelebrationLog: () =>
             {
                 // Open celebration.log in its default viewer (Notepad)
@@ -363,15 +432,16 @@ public sealed partial class App : Application
             {
                 // Open crash.log in its default viewer (Notepad) so
                 // Manh can read / send the unhandled-exception lines.
-                // Same pattern as windows.log above; the file does not
-                // exist until something is logged to it.
+                // Same pattern as onpage-spike.log above; the file
+                // does not exist until a crash or a tray-menu line
+                // is written to it.
                 var path = Path.Combine(AppPaths.LocalDataDirectory, "crash.log");
                 try
                 {
                     if (File.Exists(path))
                         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
                     else
-                        _toast?.Show(AppStrings.Get("App.Toast.NoCrashLog", "crash.log does not exist yet — nothing has been logged to it yet."));
+                        _toast?.Show(AppStrings.Get("App.Toast.NoCrashLog", "crash.log does not exist yet — no crash has been logged."));
                 }
                 catch (Exception ex) { CrashLog.Write("TrayMenu", ex); }
             },
@@ -853,6 +923,11 @@ public sealed partial class App : Application
             _uiQueue.TryEnqueue(() => OnIconSpeechEnded());
             return;
         }
+        // Bước 2: the paragraph being read may still have language
+        // segments queued — speak the next one before moving to the
+        // next paragraph (a segment end is not a paragraph end).
+        if (_listenChain is not null && await _listenChain.AdvanceSegmentAsync())
+            return;
         if (_listenChain is not null && _listenChain.IsActive)
         {
             await _listenChain.AdvanceAsync();
@@ -883,6 +958,8 @@ public sealed partial class App : Application
         _speakEscapeMonitor?.Stop();
         _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
+        // On-page spike: the session is over, so the overlay goes too.
+        _onPageSpike?.Hide();
         if (sessionText is not null && string.Equals(_lastSelection, sessionText, StringComparison.Ordinal))
             _triggerIcon?.HideIcon();
         _focusTimerStore?.ClickToListenEnded();
@@ -909,11 +986,10 @@ public sealed partial class App : Application
         // new session.
         if (allowToggle && _iconSpeech.IsSpeaking && string.Equals(_floatSessionText, text, StringComparison.Ordinal))
         {
-            if (_iconSpeech.IsPaused)
-                _iconSpeech.Resume();
-            else
-                _iconSpeech.Pause();
-            _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+            // Same text toggles pause/resume through the one shared
+            // helper, so the voice, highlight and indicator move
+            // together (Manh 2026-12-11).
+            SetListenPaused(!_iconSpeech.IsPaused);
             return;
         }
         // A different text (or no session): stop any other session
@@ -928,15 +1004,31 @@ public sealed partial class App : Application
         var lang = Settings.SourceLanguage == LanguageCode.Auto
             ? SystemSpeechService.DetectLanguage(text)
             : Settings.SourceLanguage;
-        var started = await _iconSpeech.SpeakAsync(text, lang);
+        // Bước 2: the first chunk speaks as language segments too
+        // (one utterance per language run) — a mixed-language
+        // selection switches voices from the first word on.
+        var started = _listenChain is not null
+            ? await _listenChain.SpeakSegmentsAsync(text, lang, SegmentGapKind.None)
+            : await _iconSpeech.SpeakAsync(text, lang);
         if (!started)
         {
             _floatSessionText = null;
             _speakEscapeMonitor?.Stop();
             _speakingProcessId = null;
             _speakerIndicator?.HideIndicator();
+            // On-page spike: the session never started, so the overlay from
+            // any earlier session must not linger over the app.
+            _onPageSpike?.Hide();
             return;
         }
+        // A new listen means the voice is playing, so clear any
+        // pause flag stuck from an earlier session — otherwise its
+        // highlight timer stays frozen at word 0 (Manh 2026-12-11).
+        // Kept as a direct call, not SetListenPaused(false): this is
+        // a fresh listen, not resuming a paused voice (the old one
+        // was stopped above), and the indicator is shown later with
+        // paused: false.
+        _onPageSpike?.ResumeHighlight();
         _floatSessionText = text;
         // Esc stops this session (Manh 2026-11-30): record the app
         // being read — the foreground app right now (the float icon
@@ -974,21 +1066,43 @@ public sealed partial class App : Application
         // the speaker — the float icon's or the alternative icon's
         // current position.
         _speakerIndicator?.ShowAt(indicatorPos.X, indicatorPos.Y, paused: false);
+        // On-page spike (bước 0): probe the paragraph just spoken and show
+        // its word frames on the overlay. Fire-and-forget, after SpeakAsync
+        // returned — the probe must never delay the speech.
+        _onPageSpike?.RunAsync(text, _lastPoint, _lastParagraphRect);
     }
 
     /// <summary>Speaker indicator clicked: pause (while playing) or
     /// resume (while paused) the float-icon TTS session. The
     /// indicator is the only pause/resume control for the float
     /// path — the float icon itself never shows playback state.</summary>
+    // One place that owns the float listen's pause state: the voice,
+    // the highlight timer and the indicator always move together, so
+    // no caller can pause one and forget the other (Manh 2026-12-11).
+    private void SetListenPaused(bool paused)
+    {
+        if (_iconSpeech is null)
+            return;
+        if (paused)
+        {
+            _iconSpeech.Pause();
+            _onPageSpike?.PauseHighlight();
+        }
+        else
+        {
+            _iconSpeech.Resume();
+            _onPageSpike?.ResumeHighlight();
+        }
+        _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+    }
+
     private void OnSpeakerIndicatorToggleRequested()
     {
         if (_iconSpeech is null || !_iconSpeech.IsSpeaking)
             return;
-        if (_iconSpeech.IsPaused)
-            _iconSpeech.Resume();
-        else
-            _iconSpeech.Pause();
-        _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+        // Toggle through the one shared helper — the voice, the
+        // highlight timer and the indicator move together.
+        SetListenPaused(!_iconSpeech.IsPaused);
     }
 
     /// <summary>Stop the float-icon TTS session (a no-op when none is
@@ -1011,6 +1125,8 @@ public sealed partial class App : Application
         _speakEscapeMonitor?.Stop();
         _speakingProcessId = null;
         _speakerIndicator?.HideIndicator();
+        // On-page spike: the session is over, so the overlay goes too.
+        _onPageSpike?.Hide();
     }
 
     /// <summary>Process id of the foreground window right now (0 when

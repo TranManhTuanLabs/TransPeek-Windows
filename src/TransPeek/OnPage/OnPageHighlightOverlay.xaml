@@ -1,0 +1,10 @@
+<Window
+    x:Class="TransPeek.OnPage.OnPageHighlightOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- On-page highlight spike overlay (bước 0): a paragraph-sized transparent window that only draws the probed word frames. No input: WS_EX_TRANSPARENT + WS_EX_LAYERED (code-behind) + WS_EX_NOACTIVATE. Blur on (build #319 reverts #318) — see the code-behind header. -->
+    <Grid Background="Transparent">
+        <Canvas x:Name="FrameCanvas" />
+    </Grid>
+</Window>
