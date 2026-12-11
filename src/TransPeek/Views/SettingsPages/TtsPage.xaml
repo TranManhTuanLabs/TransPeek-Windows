@@ -25,18 +25,13 @@
             <TextBlock x:Uid="Settings.Tts.Preferences" Text="Preferences" FontWeight="SemiBold" Margin="0,8,0,0" />
             <ComboBox x:Name="EnglishAccentCombo" x:Uid="Settings.Tts.EnglishAccent" Header="English Accent"
                       SelectionChanged="OnEnglishAccentChanged" />
-            <ComboBox x:Name="SpeechRateCombo" x:Uid="Settings.Tts.SpeechRate" Header="Default Speech Rate"
-                      SelectionChanged="OnSpeechRateChanged">
-                <ComboBoxItem Content="0.5x" Tag="0.5" />
-                <ComboBoxItem Content="0.75x" Tag="0.75" />
-                <ComboBoxItem Content="1x" Tag="1" />
-                <ComboBoxItem Content="1.25x" Tag="1.25" />
-                <ComboBoxItem Content="1.5x" Tag="1.5" />
-                <ComboBoxItem Content="2x" Tag="2" />
-                <ComboBoxItem Content="2.5x" Tag="2.5" />
-                <ComboBoxItem Content="3x" Tag="3" />
-                <ComboBoxItem Content="4x" Tag="4" />
-            </ComboBox>
+            <!-- Default speech rate as a continuous slider (Manh
+                 2026-12-11: same slider as Read, 0.5-4 step 0.1, so
+                 any rate — e.g. 2.2x from Read — displays exactly;
+                 the old 9-step ComboBox could not show it). -->
+            <Slider x:Name="SpeechRateSlider" x:Uid="Settings.Tts.SpeechRate" Header="Default Speech Rate"
+                    Minimum="0.5" Maximum="4" StepFrequency="0.1" ValueChanged="OnSpeechRateChanged" />
+            <TextBlock x:Name="SpeechRateValueText" Text="1.3x" Foreground="Gray" FontSize="12" />
             <ToggleSwitch x:Name="AutoPlaySourceToggle" x:Uid="Settings.Tts.AutoPlaySource" Header="Auto-play source text"
                           OnContent="On" OffContent="Off"
                           Toggled="OnAutoPlaySourceToggled" />
