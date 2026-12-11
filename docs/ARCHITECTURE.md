@@ -21,6 +21,7 @@ tests/
   TransPeek.Tests/    # chỉ test logic Core trên net8.0
 docs/
   DECISIONS.md        # mọi quyết định đã chốt + lý do
+  TROUBLESHOOTING.md  # bài học bug khó
   WINDOWS-v0.1-TESTING.md
   FEATURES/           # mô tả từng tính năng
   UI/UX_DESIGN/       # spec UX (panel đã CHỐT)
@@ -98,6 +99,7 @@ linh động (flexible).
 ## Liên kết
 
 - [Quyết định đã chốt](DECISIONS.md)
+- [Bài học bug khó](TROUBLESHOOTING.md)
 - [Lộ trình](MASTER_PLAN.md)
 - [Bản đồ docs](STRUCTURE_MAP.md)
 - [Bối cảnh AI](AI_CONTEXT.md)

@@ -2,7 +2,7 @@
 
 > Trạng thái: **bản nháp** — việc đang làm / chờ. Cập nhật dần khi xong hoặc có việc mới.
 > Ghi rõ session + repo cho mọi mục nợ (quy tắc 17/11: tránh áp nhầm sang repo khác).
-> Cập nhật lần cuối: **2026-12-09** (dọn các mục đã xong sang ĐÃ ĐÓNG; spike on-page bước 0 xong #310).
+> Cập nhật lần cuối: **2026-12-12** (bỏ mục ĐÃ ĐÓNG theo vai trò doc mới — queue chỉ chứa việc đang mở/chờ/nợ; việc đóng xoá khỏi queue).
 
 
 ## KẾ HOẠCH SAU RESET TUẦN (07/12 02:58) — Manh duyệt hết 07/12 22:59 ("tùy em chọn cách làm đống trên anh duyệt hết"): làm 4 việc theo thứ tự dưới đây, cách làm do Muse chọn. Việc nền dùng chung: khôi phục bản local main (7 file WordPlayer thiếu + 2 file code stale) trước khi tạo nhánh mới nào.
@@ -145,20 +145,7 @@ Manh duyệt gộp nhánh on-page lên main (09:36) — giai đoạn 1: merge ma
   5. **Sửa lỗi Full đọc sai vị trí — KIỂM TRA TRƯỚC:** mở text mới vào cửa sổ Full đang mở sẵn thì phải đọc từ từ đầu tiên (mac trước đây giữ lại vị trí từ của text cũ nên đọc từ giữa/cuối). Windows kiểm tra xem có lỗi tương tự khi mở text mới vào cửa sổ đang mở sẵn không — có lỗi mới sửa, không có thì thôi.
 - [ ] **Toggle ghi log chẩn đoán: ấn vào đổi trạng thái mà menu không ẩn ngay (spec mac 03/12)** (Windows — TransPeek-Windows, Manh dặn kiểm tra 03/12 02:27 — làm đợt tới, không làm ngay): hiện tại bấm "Record diagnostics log: Off/On" trong submenu Diagnose của tray thì menu đóng ngay (menu tray là Win32 popup do H.NotifyIcon chuyển MenuFlyout thành — bấm mục nào cũng đóng), trạng thái On/Off mới chỉ thấy khi mở lại menu. Cần: bấm toggle thì đổi nhãn On/Off mà menu/flyout KHÔNG đóng ngay để còn thấy trạng thái mới (như spec mac). Rào cản: popup Win32 mặc định đóng khi chọn — hướng có thể là mở lại menu đúng vị trí cũ sau khi toggle, hoặc menu tự vẽ; quyết khi làm, check native trước. Đi kèm: xem có tách log theo loại sự cố (file CPU riêng ghi CPU + bộ nhớ mỗi 5 phút, file read riêng ghi 1 dòng khi đọc xong) như spec mac không — Windows hiện chỉ có 1 file `windows.log` chung (toggle chỉ khóa các dòng `[Flicker]`/`[PanelSize]`/`[Chain]`). Chi tiết spec: `UI/UX_DESIGN/MAIN_NAVIGATION_UX.md` §1 (submenu Diagnose).
 
-## ĐÃ ĐÓNG
-- [x] **Highlight trên trang (overlay) — ĐÃ GỘP 11/12 — PR #11 (merge `61b292d3`), Build main #377 xanh, pre-release `v0.1.4.377`:** bước 0–5 + các vòng sửa sau test #369/#370/#372/#373/#374 (tốc độ mặc định 1.25x, đồng bộ 2 chiều Settings↔Read, sửa cờ pause kẹt, ô nhập hex). Main đã sync sang nhánh pháo `feature/celebration-confetti` (commit `7b65d2ca`, Build nhánh #378 xanh, pre-release `v0.1.4.378-branch`). Nhánh on-page KHÔNG xoá (Manh: giữ 2 nhánh để làm tiếp). Còn nợ: sửa lớp Paragraph + log exception `SpeakAsync` (xem mục NỢ / LÀM SAU).
-
-- [x] **Màn chúc mừng (confetti) + tự thoát 6s + pháo nhắc nghỉ** — **ĐÃ GỘP 11/12 05:30 — PR #10 (merge `8ef86918`), Build main #354 xanh, pre-release `v0.1.4.354` (checkpoint Build nhánh #352: animation mượt nhất, ruy-băng xoắn).** Còn nợ (làm sau trên main): delay vài ms đầu FallingPetals + phần tử chưa đẹp.
-
-- [x] **Highlight word trên mặt đọc (lớp Word, TextHighlighter)** — **ĐÃ GỘP 07/12 — PR #9 (merge `343dbc33`), Build main #304 xanh, pre-release `v0.1.4.304`.**
-- [x] **Bug che loa/Copy panel** — **ĐÃ XONG 24/11** — fix đúng (trả khung + sửa công thức: cộng khung đo live `FrameHeightDips` vào `ComputeMinPanelHeight`, gỡ `StripWindowFrame`); Manh test bản nhánh #250 OK 24/11 (card thấy được đúng 218); fix đã có trên main (kiểm chứng code 09/12/2026). Chi tiết: `UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md` §6.
-- [x] **Giật icon phụ (flicker)** — **ĐÃ SỬA** — thêm `SWP_NOACTIVATE` vào `SetWindowPos` trong `WindowHelpers.ShowWithoutActivation`; commit `ef3ded23`, Build 282 xanh; Manh xác nhận khỏi 29/11.
-- [x] **Style đọc thứ 3 (RSVP Focus 2) + sửa icon phụ chữ A** — **ĐÃ GỘP 29/11 19:48** — merge commit `5a9b574`, nhánh đã xoá, Build main #285.
-- [x] **Nút bật/tắt ghi log chẩn đoán ở tray** — **ĐÃ ĐẨY main `7ba38158`, Build 286 xanh 29/11.**
-- [x] **SwiftRead (WordPlayer + tokenize)** — **ĐÃ GỘP — PR #8 (merge `36107795`, 29/11):** `WordPlayer` + `TokenIndexMap`, nối cả 2 đường (timer + loa), pause giữ đúng từ → resume đúng từ, dọn code trùng.
-- [x] **Phím Esc dừng phiên nghe trên app khác** — **ĐÃ GỘP — cùng PR #8 (`36107795`):** Core `SpeakEscapeShortcut.ShouldStop` + 6 test + `App.xaml.cs` ghi PID + dùng lại `EscapeKeyMonitor`.
-- [x] **Focus 1 ở Full bị mất around text trên/dưới** — **ĐÃ GỘP — cùng PR #8 (`36107795`, 'WordPlayer + Esc + Focus 1 fix'):** `NormalizeContextStyle` luôn trả Style1 (khóa trang sách).
-- [x] SAPI / Service tự nhận engine TTS cài ngoài — Manh chốt KHÔNG làm (16/11 23:32).
+- [ ] **Pháo giấy còn nợ (Windows — TransPeek-Windows, sau PR #10 gộp 11/12):** bỏ delay vài ms đầu của FallingPetals + cải thiện phần tử pháo chưa đẹp; checkpoint fallback là Build nhánh #352.
 
 ## Liên kết
 

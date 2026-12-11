@@ -240,9 +240,19 @@
   ghi vào file log có đường mở từ tray/menu, không log bằng trí nhớ) — log là phương án cuối,
   không phải thứ chờ trước khi sửa. Kèm theo: (1) **bộ test** (test hồi quy cho logic trong
   Core; logic chỉ có ở UI thì checklist test tay rõ ràng); (2) **sự kiện bắt lỗi** (log +
-  toast/crash log khi lỗi xảy ra, để lần sau có bằng chứng ngay); (3) **ghi docs liên quan**
-  (nguyên nhân, giả thuyết đã bác, bằng chứng, hướng sửa — vào doc tính năng + TASK_QUEUE +
-  CHANGELOG).
+  toast/crash log khi lỗi xảy ra, để lần sau có bằng chứng ngay); (3) **ghi bài học vào
+  `TROUBLESHOOTING.md`** (triệu chứng, nguyên nhân gốc, cách sửa, giả thuyết đã bác) —
+  KHÔNG ghi quá trình điều tra vào `CHANGELOG.md` hay `TASK_QUEUE.md` (Manh 12/12/2026).
+  Doc tính năng chỉ sửa khi hành vi/spec thật thay đổi.
+- **Vai trò từng doc, không file nào làm bãi chứa (Manh 12/12/2026):**
+  `DECISIONS.md` ghi quyết định đã chốt + lý do (riêng, không nhét vào
+  `ARCHITECTURE.md` — file đó chỉ mô tả hệ thống hiện tại);
+  `CHANGELOG.md` chỉ ghi cái gì đã thay đổi, mỗi mục 1–2 dòng;
+  `TASK_QUEUE.md` chỉ chứa việc đang mở / chờ Manh / nợ làm sau, việc
+  đóng rồi thì xoá khỏi queue; feedback test và log crash thô KHÔNG
+  ghi vào doc, xử lý xong là xong, chỉ bài học bug khó mới vào
+  `TROUBLESHOOTING.md`. Bug thường sửa 1 lần xong: commit message +
+  1 dòng CHANGELOG là đủ.
 - **Áp dụng mọi repo** (Manh 22/11/2026, cập nhật 03/12/2026 cho cả Win + Android): rule này
   có trong AGENTS.md của TransPeek (mac), TransPeek-Windows, SeekZip, SeeLess + AGENTS.md
   chung của Muse — agent mới vào repo nào cũng đọc được ngay, không học lại từ đầu.
@@ -258,9 +268,11 @@
   loa đang mở trong khi đã sửa xong + Manh test #250 OK 24/11). Không CI nào kiểm tra
   doc nên cũ là cũ lặng — phải cập nhật bằng tay, cùng đợt với việc.
 - **Quy tắc:** sau mỗi lần release (đổi version), xong 1 milestone, hoặc gộp 1 PR lên
-  main, cập nhật NGAY trong cùng đợt: `TASK_QUEUE.md` (chuyển việc xong sang ĐÃ ĐÓNG,
-  sửa ĐANG LÀM), `MASTER_PLAN.md` (version + lộ trình), `PROJECT_STATE.md` (ảnh chụp
-  nhanh), `AI_CONTEXT.md` (dòng version + quyết định đã chốt), `CHANGELOG.md`.
+  main, cập nhật NGAY trong cùng đợt: `TASK_QUEUE.md` (xoá việc đã xong khỏi
+  queue, sửa ĐANG LÀM — Manh 12/12/2026: queue không làm kho lưu trữ việc đã đóng),
+  `MASTER_PLAN.md` (version + lộ trình), `PROJECT_STATE.md` (ảnh chụp
+  nhanh), `AI_CONTEXT.md` (dòng version), `CHANGELOG.md` (1–2 dòng thay đổi).
+  Quyết định mới chốt thì ghi vào `DECISIONS.md` cùng đợt.
   "Xong việc" = code + doc trạng thái đều xong; chưa cập nhật doc trạng thái thì chưa
   gọi là xong.
 - **Đổi kiến trúc / spec / UI-UX thì cập nhật doc liên quan theo cùng đợt:** đổi kiến

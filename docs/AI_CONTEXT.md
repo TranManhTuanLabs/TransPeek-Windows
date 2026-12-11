@@ -2,7 +2,7 @@
 
 > Context for an AI working in this repo. Working rules: `AGENTS.md`.
 > Current state: `PROJECT_STATE.md`. Docs map: `STRUCTURE_MAP.md`.
-> Last updated: **2026-12-11** (PR #11 merged — on-page highlight on main).
+> Last updated: **2026-12-12** (doc roles: DECISIONS decisions only, TROUBLESHOOTING hard-bug lessons).
 
 ## 1. What the app is
 
@@ -87,3 +87,4 @@
 - [Docs map](STRUCTURE_MAP.md)
 - [Architecture](ARCHITECTURE.md)
 - [Decisions made](DECISIONS.md)
+- [Troubleshooting](TROUBLESHOOTING.md)

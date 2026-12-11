@@ -15,6 +15,7 @@
 |---|---|---|
 | `docs/GIT-CI-BUILD-SETUP.md` | Git, CI test + build workflow, đọc run đỏ, gotcha, intervention log | Đang dùng |
 | `docs/DECISIONS.md` | Mọi quyết định đã chốt + lý do | Đang dùng |
+| `docs/TROUBLESHOOTING.md` | Bài học bug khó | Đang dùng |
 | `docs/WINDOWS-v0.1-TESTING.md` | Checklist build + test live | Đang dùng |
 | `docs/ARCHITECTURE.md` | Kiến trúc tổng | Bản nháp |
 | `docs/MASTER_PLAN.md` | Lộ trình 0.1.4 | Bản nháp |
@@ -50,6 +51,7 @@
 docs/
 ├── GIT-CI-BUILD-SETUP.md           # git, CI test + build workflow, intervention log
 ├── DECISIONS.md                  # mọi quyết định đã chốt + lý do
+├── TROUBLESHOOTING.md            # bài học bug khó
 ├── WINDOWS-v0.1-TESTING.md       # checklist build + test live
 ├── AGENTS.md                     # quy tắc làm việc cho AI
 ├── AI_CONTEXT.md                 # bối cảnh cho AI
@@ -93,6 +95,8 @@ docs/
 ## Liên kết
 
 - [Quy tắc làm việc](AGENTS.md)
+- [Quyết định đã chốt](DECISIONS.md)
+- [Bài học bug khó](TROUBLESHOOTING.md)
 - [Bối cảnh AI](AI_CONTEXT.md)
 - [Trạng thái dự án](PROJECT_STATE.md)
 - [Log thay đổi](CHANGELOG.md)
