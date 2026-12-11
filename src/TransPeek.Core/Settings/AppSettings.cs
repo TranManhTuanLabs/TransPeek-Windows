@@ -206,16 +206,20 @@ public sealed class AppSettings
     /// translation finishes.</summary>
     public bool AutoPlayTranslation { get; set; } = false;
     /// <summary>Languages the voice may auto-switch between while
-    /// listening/reading (auto-switch Layer 2, mac parity). Null =
-    /// not chosen yet (English + system language); an empty list =
-    /// no auto-switching, one voice.</summary>
+    /// listening/reading (auto-switch Layer 2, hybrid design). Null
+    /// = Auto (formula + every language with an installed voice);
+    /// an explicit list restricts switching to those languages; an
+    /// empty list = no auto-switching, one voice.</summary>
     public List<string>? ListeningLanguages { get; set; }
 
-    // The effective auto-switch set: the chosen languages, or the
-    // mac design default (TTS_WORD_SYNC_HIGHLIGHT.md §7): English
-    // (fallback) + system language + target + source when chosen
-    // explicitly, deduplicated — no hardcoded pair.
-    public List<string> EffectiveListeningLanguages()
+    // The effective auto-switch candidate set: the chosen languages,
+    // or the hybrid default (mac doc TTS_WORD_SYNC_HIGHLIGHT.md §7,
+    // Manh 2026-12-12): English (fallback) + system language +
+    // target + source when chosen explicitly + every language with
+    // an installed voice, deduplicated — no hardcoded pair, no
+    // configuration needed for switching to work.
+    public List<string> EffectiveListeningLanguages(
+        IEnumerable<string>? voiceLanguages = null)
     {
         if (ListeningLanguages is not null)
             return ListeningLanguages;
@@ -231,6 +235,11 @@ public sealed class AppSettings
         Add(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
         Add(TargetLanguage);
         Add(SourceLanguage);
+        if (voiceLanguages is not null)
+        {
+            foreach (var code in voiceLanguages)
+                Add(code);
+        }
         return set;
     }
 

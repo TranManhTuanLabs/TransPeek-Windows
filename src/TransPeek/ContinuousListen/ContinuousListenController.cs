@@ -186,7 +186,7 @@ public sealed class ContinuousListenController
     public async Task<bool> SpeakSegmentsAsync(string text, string defaultLanguage, SegmentGapKind firstGapKind)
     {
         var segmentation = LanguageSegmenter.Segment(
-            text, defaultLanguage, App.Settings.EffectiveListeningLanguages());
+            text, defaultLanguage, SystemSpeechService.ListeningCandidates());
         _segments = segmentation.Segments;
         _segmentIndex = -1;
         CurrentSegment = null;

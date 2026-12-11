@@ -69,7 +69,7 @@ public sealed class SystemSpeechPlayerAdapter : IWordPlayerSpeaker
             return false;
         var epoch = ++_epoch;
         _segments = LanguageSegmenter.Segment(
-            text, languageCode, App.Settings.EffectiveListeningLanguages()).Segments;
+            text, languageCode, SystemSpeechService.ListeningCandidates()).Segments;
         _segmentIndex = -1;
         if (_segments.Count == 0)
             return false;

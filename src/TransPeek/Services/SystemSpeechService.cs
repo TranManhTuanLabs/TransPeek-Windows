@@ -19,6 +19,7 @@ using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.SpeechSynthesis;
+using TransPeek.Core.ContinuousListen;
 using TransPeek.OnPage;
 
 namespace TransPeek.Services;
@@ -82,24 +83,28 @@ public sealed class SystemSpeechService : IDisposable
     public static IReadOnlyList<VoiceInformation> InstalledVoices =>
         SpeechSynthesizer.AllVoices;
 
+    // Languages with an installed voice (two-letter codes) — the
+    // auto-switch candidate set grows from these (hybrid design).
+    public static List<string> InstalledVoiceLanguages =>
+        InstalledVoices
+            .Select(v => v.Language.Split('-')[0].ToLowerInvariant())
+            .Distinct()
+            .ToList();
+
+    // The auto-switch candidate languages right now: the user's
+    // explicit choice, or the hybrid default (formula + installed
+    // voice languages). One place, so every surface switches the
+    // same way.
+    public static List<string> ListeningCandidates() =>
+        App.Settings.EffectiveListeningLanguages(InstalledVoiceLanguages);
+
     /// <summary>Guess the language of a text when the source language
     /// is "auto" and no provider has detected it yet (the float icon
-    /// speaks the selection without translating first). Vietnamese has
-    /// distinctive letters (ă â ê ô ơ ư đ + tone-marked vowels) that
-    /// no other language in the app's set uses — if any appear, it is
-    /// Vietnamese; otherwise assume English (the app's other main
-    /// language). A heuristic, not a detector: it only separates
-    /// Vietnamese from English, which is the pair the float icon
-    /// mostly hears.</summary>
-    public static string DetectLanguage(string text)
-    {
-        foreach (var ch in text)
-        {
-            if ("ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ".Contains(ch))
-                return "vi";
-        }
-        return "en";
-    }
+    /// speaks the selection without translating first). The general
+    /// detector votes among the auto-switch candidates; English is
+    /// the fallback when nothing classifies.</summary>
+    public static string DetectLanguage(string text) =>
+        LanguageDetector.DetectDominant(text, ListeningCandidates()) ?? "en";
 
     /// <summary>Speak <paramref name="text"/> in the voice matching
     /// <paramref name="languageCode"/> (an app code like "en", "vi",
