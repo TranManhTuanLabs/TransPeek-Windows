@@ -28,9 +28,14 @@
             <!-- Default speech rate as a continuous slider (Manh
                  2026-12-11: same slider as Read, 0.5-4 step 0.1, so
                  any rate — e.g. 2.2x from Read — displays exactly;
-                 the old 9-step ComboBox could not show it). -->
+                 the old 9-step ComboBox could not show it). The
+                 range lives in code (OnNavigatedTo, Min→Max→Step):
+                 a fractional Minimum in markup makes RangeBase
+                 coerce Value during LoadComponent, firing
+                 ValueChanged before SpeechRateValueText exists —
+                 the TTS tab failed to open in #369 for this. -->
             <Slider x:Name="SpeechRateSlider" x:Uid="Settings.Tts.SpeechRate" Header="Default Speech Rate"
-                    Minimum="0.5" Maximum="4" StepFrequency="0.1" ValueChanged="OnSpeechRateChanged" />
+                    ValueChanged="OnSpeechRateChanged" />
             <TextBlock x:Name="SpeechRateValueText" Text="1.3x" Foreground="Gray" FontSize="12" />
             <ToggleSwitch x:Name="AutoPlaySourceToggle" x:Uid="Settings.Tts.AutoPlaySource" Header="Auto-play source text"
                           OnContent="On" OffContent="Off"

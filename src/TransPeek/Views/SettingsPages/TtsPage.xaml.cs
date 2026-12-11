@@ -20,7 +20,9 @@ namespace TransPeek.Views.SettingsPages;
 public sealed partial class TtsPage : Page
 {
     private Action? _onSaved;
-    private bool _loading;
+    // True from construction (like FastReadWindow): init-time
+    // ValueChanged events must not write settings or touch UI.
+    private bool _loading = true;
     // True while this page sets the rate slider from an outside
     // change (two-way sync): the ValueChanged handler must not
     // write the same value back and re-fire the event.
@@ -40,6 +42,14 @@ public sealed partial class TtsPage : Page
         var s = App.Settings;
         SelectComboByTag(TtsServiceCombo, s.TtsService);
         PopulateEnglishAccents(s.EnglishAccent);
+        // The slider range lives here, not in XAML (Min→Max→Step):
+        // a fractional Minimum in markup coerces Value during
+        // LoadComponent and fires ValueChanged before
+        // SpeechRateValueText exists. _loading is already true,
+        // so those init events are swallowed below.
+        SpeechRateSlider.Minimum = 0.5;
+        SpeechRateSlider.Maximum = 4;
+        SpeechRateSlider.StepFrequency = 0.1;
         SpeechRateSlider.Value = Math.Clamp(s.SpeechRate, SpeechRateSlider.Minimum, SpeechRateSlider.Maximum);
         SpeechRateValueText.Text = $"{SpeechRateSlider.Value:0.0}x";
         App.Settings.SpeechRateChanged += OnSpeechRateChangedElsewhere;
@@ -139,9 +149,11 @@ public sealed partial class TtsPage : Page
 
     private void OnSpeechRateChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        SpeechRateValueText.Text = $"{e.NewValue:0.0}x";
+        // The text update sits after the guard: at init time this
+        // handler can fire before SpeechRateValueText exists.
         if (_loading || _syncingRate)
             return;
+        SpeechRateValueText.Text = $"{e.NewValue:0.0}x";
         if (Math.Abs(App.Settings.SpeechRate - e.NewValue) > 0.001)
         {
             App.Settings.SpeechRate = e.NewValue;
