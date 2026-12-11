@@ -66,6 +66,9 @@
   <data name="Tray.Menu.DiagnoseOpenOnPageLog" xml:space="preserve">
     <value>Open onpage-spike.log</value>
   </data>
+  <data name="Tray.Menu.DiagnoseOpenCrashLog" xml:space="preserve">
+    <value>Open crash.log</value>
+  </data>
   <data name="Tray.Menu.DiagnoseRecordLog" xml:space="preserve">
     <value>Record diagnostics log</value>
   </data>
@@ -92,6 +95,9 @@
   </data>
   <data name="App.Toast.NoOnPageLog" xml:space="preserve">
     <value>onpage-spike.log does not exist yet — listen to something on another app first.</value>
+  </data>
+  <data name="App.Toast.NoCrashLog" xml:space="preserve">
+    <value>crash.log does not exist yet — no crash has been logged.</value>
   </data>
   <data name="App.Toast.NoSelection" xml:space="preserve">
     <value>No text selected to translate.</value>
