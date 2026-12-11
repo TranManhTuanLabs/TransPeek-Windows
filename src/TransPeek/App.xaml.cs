@@ -969,9 +969,20 @@ public sealed partial class App : Application
         if (allowToggle && _iconSpeech.IsSpeaking && string.Equals(_floatSessionText, text, StringComparison.Ordinal))
         {
             if (_iconSpeech.IsPaused)
+            {
                 _iconSpeech.Resume();
+                // Same-text toggle resumes the voice, so the highlight
+                // timer resumes too — otherwise the flag stays stuck
+                // paused and the highlight freezes (Manh 2026-12-11).
+                _onPageSpike?.ResumeHighlight();
+            }
             else
+            {
                 _iconSpeech.Pause();
+                // Same-text toggle pauses the voice, so the highlight
+                // freezes where the voice stopped.
+                _onPageSpike?.PauseHighlight();
+            }
             _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
             return;
         }
