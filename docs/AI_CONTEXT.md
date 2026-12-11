@@ -2,7 +2,7 @@
 
 > Context for an AI working in this repo. Working rules: `AGENTS.md`.
 > Current state: `PROJECT_STATE.md`. Docs map: `STRUCTURE_MAP.md`.
-> Last updated: **2026-12-09** (was stale at v0.1.3 + the `[build-app]` gate — see §6).
+> Last updated: **2026-12-11** (PR #11 merged — on-page highlight on main).
 
 ## 1. What the app is
 
@@ -13,7 +13,9 @@
   **HOVER → translate; CLICK → listen**.
 - Repo: `TranManhTuanLabs/TransPeek-Windows`, branch `main`, public.
 - Current version: **0.1.4** (pre-release automatically on every code push). Stable 0.1.4
-  is created manually later. Latest main: Build **#304 green**, pre-release `v0.1.4.304`.
+  is created manually later. Latest main: Build **#377 green**, pre-release `v0.1.4.377`
+  (PR #11 — on-page highlight merged, merge `61b292d3`; main synced to
+  `feature/celebration-confetti`, commit `7b65d2ca`).
 
 ## 2. Stack
 

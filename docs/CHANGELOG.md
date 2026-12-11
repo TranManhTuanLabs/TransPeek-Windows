@@ -10,6 +10,7 @@
 
 ## 2026-12-11
 
+- **PR #11 MERGED — main `61b292d3` (Build #377 XANH, pre-release `v0.1.4.377`):** highlight trên trang (overlay) bước 0–5 — spike overlay trong suốt + xuyên chuột, tô đoạn (block) + vạch dọc, LanguageSegmenter chia đoạn theo ngôn ngữ + timer tô theo câu (re-sync ở `SpeechEnded`), lớp từ + gạch chân + tô cụm, ẩn lúc cuộn + cắt theo cửa sổ, Settings "Highlight colors"; các vòng sửa sau test #369/#370/#372/#373/#374 (tốc độ mặc định 1.25x, đồng bộ 2 chiều Settings↔Read, sửa cờ pause kẹt, ô nhập hex trong bảng chọn màu). Nhánh `feature/onpage-highlight` không xoá sau khi gộp. Main đã sync sang nhánh pháo `feature/celebration-confetti` (commit `7b65d2ca`, Build nhánh #378 xanh, pre-release `v0.1.4.378-branch`). Còn nợ (làm sau): sửa lớp Paragraph (bật Paragraph không thấy hiện — lớp Paragraph hiện là cluster fill, chỉ vẽ khi đoạn có nhiều cụm câu); log exception trong `SpeakAsync` (catch trần nuốt lặng, tái hiện 1 lần ở log #374).
 - **PR #10 MERGED — main `8ef86918` (Build #354 XANH, pre-release `v0.1.4.354`):** màn chúc mừng (confetti) — checkpoint đúng trạng thái Build nhánh #352 (head `d10afa69`, Manh test duyệt gộp): bay mượt 3 kiểu (ExpressionAnimation + ruy-băng 10 đoạn xoắn), vật liệu đủ (giấy/foil/cườm/glow), không crash/kẹt. Còn nợ (làm sau trên main): delay vài ms đầu của FallingPetals + phần tử pháo chưa đẹp; bản chỉnh xấu hơn thì quay lại dùng checkpoint này. Nhánh `feature/celebration-confetti` không xoá sau khi gộp.
 
 ## 2026-12-08
