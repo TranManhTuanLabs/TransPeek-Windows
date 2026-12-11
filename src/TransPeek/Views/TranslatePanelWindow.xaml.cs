@@ -1917,13 +1917,12 @@ public sealed partial class TranslatePanelWindow : Window, ITranslatePanel
     {
         _pinned = pinned;
         PinButton.IsChecked = pinned;
-        // Pin icon: white on the checked (accent) background, theme
-        // secondary color otherwise (ClearValue restores the XAML
-        // ThemeResource fill).
-        if (pinned)
-            PinIconPath.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
-        else
-            PinIconPath.ClearValue(Shape.FillProperty);
+        // Pin icon: turmeric fill in both states (Manh 2026-12-12:
+        // white on the checked background was invisible; the checked
+        // button background shows the pinned state). Set explicitly
+        // every time — ClearValue lost the fill after the first click.
+        PinIconPath.Fill = new SolidColorBrush(
+            Windows.UI.Color.FromArgb(255, 0xD9, 0x93, 0x0D));
         ToolTipService.SetToolTip(PinButton, pinned
             ? "Unpin panel"
             : "Pin panel (keep it visible)");

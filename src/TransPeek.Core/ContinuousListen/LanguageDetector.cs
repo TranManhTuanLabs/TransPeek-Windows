@@ -358,7 +358,7 @@ public static class LanguageDetector
     // Common Vietnamese words written without diacritics — never
     // weak-English evidence.
     private static readonly HashSet<string> UndiacritizedVietnamese = Words(
-        "nhanh nhieu nho nhan nhin quy quoc quang quanh quyet quyen trong khong duoc nguoi viec hom nay minh ban cung nhu theo tren duoi truoc sau khi thi ma cua cho voi den vao len xuong lam noi nghe doc viet hoc biet muon can phai nen hay rat qua nua roi dang chua van con moi cac nhung mot hai bon nam bay tam chin muoi xin chao cam on the nao gi dau sao vay nhe day kia ay nay do kia chung ta ho anh chi em ong ba co chu bac");
+        "xem nhanh nhieu nho nhan nhin quy quoc quang quanh quyet quyen trong khong duoc nguoi viec hom nay minh ban cung nhu theo tren duoi truoc sau khi thi ma cua cho voi den vao len xuong lam noi nghe doc viet hoc biet muon can phai nen hay rat qua nua roi dang chua van con moi cac nhung mot hai bon nam bay tam chin muoi xin chao cam on the nao gi dau sao vay nhe day kia ay nay do kia chung ta ho anh chi em ong ba co chu bac");
 
     // Build a case-insensitive word set from a space-separated list.
     private static HashSet<string> Words(string list) =>
