@@ -21,6 +21,10 @@ public sealed partial class TtsPage : Page
 {
     private Action? _onSaved;
     private bool _loading;
+    // True while this page sets the rate slider from an outside
+    // change (two-way sync): the ValueChanged handler must not
+    // write the same value back and re-fire the event.
+    private bool _syncingRate;
     private SystemSpeechService? _testSpeech;
 
     public TtsPage()
@@ -36,7 +40,9 @@ public sealed partial class TtsPage : Page
         var s = App.Settings;
         SelectComboByTag(TtsServiceCombo, s.TtsService);
         PopulateEnglishAccents(s.EnglishAccent);
-        SelectComboByTag(SpeechRateCombo, FormatRate(s.SpeechRate));
+        SpeechRateSlider.Value = Math.Clamp(s.SpeechRate, SpeechRateSlider.Minimum, SpeechRateSlider.Maximum);
+        SpeechRateValueText.Text = $"{SpeechRateSlider.Value:0.0}x";
+        App.Settings.SpeechRateChanged += OnSpeechRateChangedElsewhere;
         AutoPlaySourceToggle.IsOn = s.AutoPlaySource;
         AutoPlayTranslationToggle.IsOn = s.AutoPlayTranslation;
         PopulateVoices(EnglishVoiceCombo, "en", s.EnglishVoiceId);
@@ -44,6 +50,12 @@ public sealed partial class TtsPage : Page
         TestLanguageCombo.SelectedIndex = 0;
         BuildHighlightColors();
         _loading = false;
+    }
+
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedFrom(e);
+        App.Settings.SpeechRateChanged -= OnSpeechRateChangedElsewhere;
     }
 
     private void Save()
@@ -107,9 +119,6 @@ public sealed partial class TtsPage : Page
         SelectComboByTag(combo, selectedId ?? "");
     }
 
-    private static string FormatRate(double rate)
-        => rate == 1.0 ? "1" : rate.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-
     private void OnServiceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TtsServiceCombo.SelectedItem is ComboBoxItem item && item.Tag is string id)
@@ -128,15 +137,29 @@ public sealed partial class TtsPage : Page
         }
     }
 
-    private void OnSpeechRateChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSpeechRateChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        if (SpeechRateCombo.SelectedItem is ComboBoxItem item
-            && item.Tag is string tag
-            && double.TryParse(tag, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var rate))
+        SpeechRateValueText.Text = $"{e.NewValue:0.0}x";
+        if (_loading || _syncingRate)
+            return;
+        if (Math.Abs(App.Settings.SpeechRate - e.NewValue) > 0.001)
         {
-            App.Settings.SpeechRate = rate;
+            App.Settings.SpeechRate = e.NewValue;
             Save();
+        }
+    }
+
+    // The rate changed somewhere else (a Read slider): follow the
+    // latest value instead of keeping this slider's stale position.
+    private void OnSpeechRateChangedElsewhere()
+    {
+        var rate = App.Settings.SpeechRate;
+        if (Math.Abs(SpeechRateSlider.Value - rate) > 0.001)
+        {
+            _syncingRate = true;
+            SpeechRateSlider.Value = Math.Clamp(rate, SpeechRateSlider.Minimum, SpeechRateSlider.Maximum);
+            SpeechRateValueText.Text = $"{SpeechRateSlider.Value:0.0}x";
+            _syncingRate = false;
         }
     }
 
@@ -397,9 +420,10 @@ public sealed partial class TtsPage : Page
     // One layer's row: name, info ("i") popover, hex (display
     // only), Show/Hide toggle, color well (a button whose flyout
     // holds the native ColorPicker), Reset — with 6 preset swatches
-    // below it and the description right of the swatches (spec §1).
+    // below it and the description below the swatches (Manh
+    // 2026-12-11: right of the swatches looked cluttered).
     // The Vertical line row also gets the "Line follows" picker below
-    // its swatches.
+    // its description.
     private StackPanel BuildHighlightRow(HighlightLayer layer)
     {
         // The holder is assigned at the end of this method; the
@@ -421,9 +445,8 @@ public sealed partial class TtsPage : Page
         });
         titleRow.Children.Add(BuildInfoButton(layer));
         nameBlock.Children.Add(titleRow);
-        // The description sits right of the preset swatches (this
-        // round, Manh's preference): the space right of the swatches
-        // was empty, and under the name it pushed the row taller.
+        // The description sits below the preset swatches (Manh
+        // 2026-12-11: right of the swatches looked cluttered).
         var description = new TextBlock
         {
             Text = AppStrings.Get($"Settings.Tts.Highlight{layer.Key}Description", layer.Description),
@@ -515,16 +538,10 @@ public sealed partial class TtsPage : Page
             swatches.Children.Add(swatch);
             swatchControls.Add((ellipse, presetHex));
         }
-        // Swatches + description in one row: the presets on the left,
-        // the description filling the empty space right of them.
-        var swatchRow = new Grid { ColumnSpacing = 12 };
-        swatchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        swatchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(swatches, 0);
-        Grid.SetColumn(description, 1);
-        swatchRow.Children.Add(swatches);
-        swatchRow.Children.Add(description);
-        row.Children.Add(swatchRow);
+        // Swatches on their own row, description below them (Manh
+        // 2026-12-11: side-by-side looked cluttered).
+        row.Children.Add(swatches);
+        row.Children.Add(description);
         if (layer.Key == "Line")
             row.Children.Add(BuildLineFollowsRow());
         var holderBuilt = new HighlightRowControls
