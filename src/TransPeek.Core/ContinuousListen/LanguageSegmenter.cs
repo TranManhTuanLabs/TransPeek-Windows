@@ -2,14 +2,14 @@
 // into runs of one language — one segment = one utterance = one
 // voice. Lives in Core (not in the spike) because auto-switch Layer 2
 // (TASK_QUEUE item 4) reuses it for the reader + the float icon.
-// V1 classifier (approved plan): Vietnamese diacritics → vi, a
-// common-English-words list → en, everything else inherits the
-// neighbouring language — never guessed on its own (names and short
-// words without diacritics, like "con"/"tra"/"bro", are ambiguous).
-// Short-word rule (mac parity, Manh 2026-12-12): a common English
-// word of 3 letters or fewer is weak evidence — it only counts as
-// English in a run of 2+ weak words or next to a strong English
-// word; alone inside Vietnamese it keeps the Vietnamese voice.
+// Classification is LanguageDetector's job (hybrid design, Manh
+// 2026-12-12): script + diacritic signatures + common-word lists,
+// constrained to the candidate languages; unknown words inherit the
+// neighbouring language — never guessed on their own.
+// Short-word rule (mac parity, Manh 2026-12-12): a common word of
+// 3 letters or fewer is weak evidence — it only counts in a run of
+// 2+ weak words of its language or next to a strong word of the
+// same language; alone inside another language it inherits.
 
 namespace TransPeek.Core.ContinuousListen;
 
@@ -41,59 +41,10 @@ public static class LanguageSegmenter
     // word. Tunable; the value is a judgement call, not a measurement.
     private const int MinSegmentWords = 2;
 
-    // Marker for a short common English word (weak evidence, see the
-    // short-word rule in the file header). Never a real language
-    // code — resolved to "en" or null before inheritance runs.
-    private const string WeakEnglish = "?en";
-
-    // Vietnamese diacritics — base letters + every tone-marked form,
-    // including the combined marks (circumflex/breve/horn + tone:
-    // ồ, ế, ầ...) the first version missed, so words like "ngồi"
-    // and "thế" classify as Vietnamese. The same set
-    // SystemSpeechService.DetectLanguage uses; keep the two in sync.
-    private const string VietnameseLetters =
-        "ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ";
-
-    // The most common English words (frequency order). A plain ASCII
-    // word in this list is English with confidence; one outside it
-    // (a name, slang, a rare word) is unknown, not English by default.
-    private static readonly HashSet<string> CommonEnglishWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "the", "be", "to", "of", "and", "a", "in", "that", "it", "was", "for", "on", "are", "as",
-        "with", "his", "they", "i", "at", "this", "have", "from", "or", "one", "had", "by",
-        "word", "but", "not", "what", "all", "were", "we", "when", "your", "can", "said", "there",
-        "use", "an", "each", "which", "she", "do", "how", "their", "if", "will", "up", "other",
-        "about", "out", "many", "then", "them", "these", "so", "some", "her", "would", "make",
-        "like", "him", "into", "time", "has", "look", "two", "more", "write", "go", "see", "number",
-        "no", "way", "could", "people", "my", "than", "first", "water", "been", "call", "who",
-        "oil", "its", "now", "find", "long", "down", "day", "did", "get", "come", "made", "may",
-        "part", "over", "new", "sound", "take", "only", "little", "work", "know", "place", "year",
-        "live", "me", "back", "give", "most", "very", "after", "thing", "our", "just", "name",
-        "good", "sentence", "man", "think", "say", "great", "where", "help", "through", "much",
-        "before", "line", "right", "too", "mean", "old", "any", "same", "tell", "boy", "follow",
-        "came", "want", "show", "also", "around", "form", "three", "small", "set", "put", "end",
-        "does", "another", "well", "large", "must", "big", "even", "such", "because", "turn",
-        "here", "why", "ask", "went", "men", "read", "need", "land", "different", "home", "us",
-        "move", "try", "kind", "hand", "picture", "again", "change", "off", "play", "spell",
-        "air", "away", "animal", "house", "point", "page", "letter", "mother", "answer", "found",
-        "study", "still", "learn", "should", "world", "high", "every", "near", "add", "food",
-        "between", "own", "below", "country", "plant", "last", "school", "father", "keep", "tree",
-        "never", "start", "city", "earth", "eye", "light", "thought", "head", "under", "story",
-        "saw", "left", "few", "while", "along", "might", "close", "something", "seem", "next",
-        "hard", "open", "example", "begin", "life", "always", "those", "both", "paper", "together",
-        "got", "group", "often", "run", "hello", "yes", "please", "thanks", "thank", "you", "he",
-        "is", "am", "were", "has", "had", "does", "did", "would", "could", "should", "may", "might",
-        "must", "shall", "today", "yesterday", "tomorrow", "morning", "night", "week", "month",
-        "woman", "child", "children", "friend", "friends", "book", "books", "car", "room", "door",
-        "window", "table", "chair", "money", "love", "leave", "feel", "become", "let", "talk",
-        "hear", "believe", "bring", "happen", "sit", "stand", "lose", "pay", "meet", "include",
-        "continue", "lead", "understand", "watch", "stop", "create", "speak", "spend", "grow",
-        "walk", "win", "offer", "remember", "consider", "appear", "buy", "wait", "serve", "die",
-        "send", "expect", "build", "stay", "fall", "cut", "reach", "kill", "remain", "suggest",
-        "raise", "pass", "sell", "require", "report", "decide", "pull", "break", "receive",
-        "agree", "support", "hit", "produce", "eat", "cover", "catch", "draw", "choose", "cause",
-        "provide", "things", "ways", "cat", "mat",
-    };
+    // Marker prefix for a weak-evidence word (short-word rule):
+    // "?en" = weak English. Never a real language code — resolved
+    // to its language or null before inheritance runs.
+    private const string WeakPrefix = "?";
 
     // Split text into language segments. A text in one language is a
     // single segment (the whole paragraph) — identical behaviour to
@@ -111,24 +62,17 @@ public static class LanguageSegmenter
             return new Segmentation(words, []);
         if (allowedLanguages is { Count: > 0 } && !allowedLanguages.Contains(defaultLanguage))
             defaultLanguage = allowedLanguages[0];
-        // First pass: confident classification per word (null =
-        // unknown / neutral — numbers, punctuation-only, ambiguous;
-        // WeakEnglish = a short common English word, weak evidence).
+        // First pass: confident classification per word among the
+        // candidate languages (null = unknown / neutral — numbers,
+        // punctuation-only, ambiguous; "?xx" = weak evidence).
         var languages = new string?[words.Count];
         for (var i = 0; i < words.Count; i++)
-            languages[i] = ClassifyWord(words[i]);
-        // Listening-languages constraint: a confident language the
-        // user did not choose never switches the voice.
-        if (allowedLanguages is not null)
         {
-            for (var i = 0; i < words.Count; i++)
-            {
-                if (languages[i] is not null and not WeakEnglish
-                    && !allowedLanguages.Contains(languages[i]!))
-                    languages[i] = null;
-            }
+            languages[i] = LanguageDetector.ClassifyWord(words[i], allowedLanguages) is { } hit
+                ? hit.Weak ? WeakPrefix + hit.Language : hit.Language
+                : null;
         }
-        ResolveWeakEnglish(languages, allowedLanguages);
+        ResolveWeakWords(languages);
         // Second pass: an unknown word takes the next word's language
         // (the voice about to speak — the segmenter sees the whole
         // paragraph, so an unknown word at a language boundary reads
@@ -160,50 +104,29 @@ public static class LanguageSegmenter
         return new Segmentation(words, MergeShortSegments(segments));
     }
 
-    // A confident word: Vietnamese diacritics → vi; a common English
-    // word of 4+ letters → en; a common English word of 3 or fewer
-    // letters → weak (short-word rule). Anything else (digits,
-    // punctuation-only, a word in neither set) is null — resolved by
-    // its neighbours, not guessed.
-    private static string? ClassifyWord(string word)
+    // Short-word rule: a weak word counts as its language only in
+    // a run of 2+ weak words of that language ("the cat") or next
+    // to a strong word of the same language ("I have"); alone
+    // inside another language ("máy in mới") it is not evidence —
+    // it inherits like an unknown word.
+    private static void ResolveWeakWords(string?[] languages)
     {
-        var stripped = word.Trim().TrimStart('\'', '"', '(', '[', '{').TrimEnd('\'', '"', ')', ']', '}', '.', ',', ';', ':', '!', '?');
-        if (stripped.Length == 0)
-            return null;
-        foreach (var c in stripped)
-        {
-            if (VietnameseLetters.Contains(c))
-                return "vi";
-        }
-        if (stripped.All(char.IsDigit))
-            return null;
-        if (CommonEnglishWords.Contains(stripped))
-            return stripped.Length <= 3 ? WeakEnglish : "en";
-        return null;
-    }
-
-    // Short-word rule: a weak English word counts as English only in
-    // a run of 2+ weak words ("the cat") or next to a strong English
-    // word ("I have"); alone inside Vietnamese ("máy in mới") it is
-    // not evidence — it inherits like an unknown word.
-    private static void ResolveWeakEnglish(string?[] languages, IReadOnlyList<string>? allowedLanguages)
-    {
-        var englishAllowed = allowedLanguages is null || allowedLanguages.Contains("en");
         var i = 0;
         while (i < languages.Length)
         {
-            if (languages[i] != WeakEnglish)
+            if (languages[i] is not { } marker || !marker.StartsWith(WeakPrefix))
             {
                 i++;
                 continue;
             }
+            var language = marker[WeakPrefix.Length..];
             var start = i;
-            while (i < languages.Length && languages[i] == WeakEnglish)
+            while (i < languages.Length && languages[i] == marker)
                 i++;
             var runLength = i - start;
-            var nextToStrong = (start > 0 && languages[start - 1] == "en")
-                || (i < languages.Length && languages[i] == "en");
-            var resolved = englishAllowed && (runLength >= 2 || nextToStrong) ? "en" : null;
+            var nextToStrong = (start > 0 && languages[start - 1] == language)
+                || (i < languages.Length && languages[i] == language);
+            var resolved = runLength >= 2 || nextToStrong ? language : null;
             for (var j = start; j < i; j++)
                 languages[j] = resolved;
         }

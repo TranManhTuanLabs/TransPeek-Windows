@@ -168,6 +168,43 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
+    public void FrenchAndEnglish_SwitchByCommonWords()
+    {
+        // Hybrid detector: a French user (candidates fr+en) gets
+        // switching without any Vietnamese hardcoding.
+        var result = LanguageSegmenter.Segment(
+            "Bonjour tout le monde hello my friend merci beaucoup.", "fr", ["fr", "en"]);
+        Assert.Contains(result.Segments, s => s.Language == "fr");
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void JapaneseScript_SwitchesFromEnglish()
+    {
+        // Script evidence: kana/kanji words are Japanese.
+        var result = LanguageSegmenter.Segment(
+            "Hello my friend こんにちは 世界 thank you very much.", "en", ["en", "ja"]);
+        Assert.Contains(result.Segments, s => s.Language == "ja");
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void RussianScript_SwitchesFromEnglish()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Hello my friend привет мир thank you very much.", "en", ["en", "ru"]);
+        Assert.Contains(result.Segments, s => s.Language == "ru");
+    }
+
+    [Fact]
+    public void DetectDominant_PicksStrongWordMajority()
+    {
+        Assert.Equal("fr", LanguageDetector.DetectDominant(
+            "Bonjour tout le monde merci beaucoup.", ["fr", "en"]));
+        Assert.Null(LanguageDetector.DetectDominant("12345 !!!", ["fr", "en"]));
+    }
+
+    [Fact]
     public void Tokenization_MatchesTokenIndexMap()
     {
         // The segmenter's word list and the sentence map's word list
