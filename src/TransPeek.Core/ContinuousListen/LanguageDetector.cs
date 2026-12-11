@@ -233,7 +233,9 @@ public static class LanguageDetector
                 continue;
             inDictionary = true;
             var value = stripped.Length <= 2 ? 1.2 : stripped.Length == 3 ? 2.2 : stripped.Length == 4 ? 3 : 4.5;
-            if (sentenceStart && char.IsUpper(stripped[0]))
+            // English suffix evidence is not discounted ("Honestly,").
+            var englishSuffix = lang == "en" && HasEnglishSuffix(stripped);
+            if (sentenceStart && char.IsUpper(stripped[0]) && !englishSuffix)
                 value *= 0.6;
             Add(lang, value);
         }
@@ -262,9 +264,7 @@ public static class LanguageDetector
             var lower = stripped.ToLowerInvariant();
             if (lower.Any(c => c is 'f' or 'j' or 'w' or 'z'))
                 value += 1;
-            var suffix = lower.EndsWith("ing") || lower.EndsWith("ed")
-                || lower.EndsWith("tion") || lower.EndsWith("ly")
-                || lower.EndsWith("ness") || lower.EndsWith("ment");
+            var suffix = HasEnglishSuffix(lower);
             if (suffix)
                 value += 2;
             // A capitalised unknown word without an English suffix
@@ -275,6 +275,15 @@ public static class LanguageDetector
             Add("en", value);
         }
         return scores;
+    }
+
+    // English suffix evidence for auto-switch scoring.
+    private static bool HasEnglishSuffix(string word)
+    {
+        var lower = word.ToLowerInvariant();
+        return lower.EndsWith("ing") || lower.EndsWith("ed")
+            || lower.EndsWith("tion") || lower.EndsWith("ly")
+            || lower.EndsWith("ness") || lower.EndsWith("ment");
     }
 
     // The dominant language of a text among the candidates, by

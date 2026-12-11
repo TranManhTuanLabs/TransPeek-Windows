@@ -126,6 +126,19 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
+    public void HonestlyAtSentenceStart_SwitchesToEnglish()
+    {
+        // Company log #405: lone "Honestly," between Vietnamese
+        // sentences was skipped — its capital discount (2.7) lost
+        // to the switch in/out cost (2.8).
+        var result = LanguageSegmenter.Segment(
+            "Câu này khó. Honestly, mình vẫn chưa hiểu rõ.", "vi",
+            ["en", "vi"]);
+        Assert.Contains(result.Segments,
+            s => s.Language == "en" && s.Text == "Honestly,");
+    }
+
+    [Fact]
     public void ExtraLanguage_NeedsClearRun()
     {
         // French is extra (installed voice only): a clear run
