@@ -109,19 +109,20 @@ public sealed class SystemSpeechService : IDisposable
     // instead of guessed from listening.
     public static void LogAutoSwitch(
         IReadOnlyList<string> candidates, string defaultLanguage,
-        Segmentation segmentation)
+        Segmentation segmentation, string surface)
     {
+        var session = OnPageSpikeLog.NextSessionId();
         var parts = segmentation.Segments.Select(segment =>
-            $"{segment.Language}({segment.WordCount}):\"{Preview(segment.Text)}\"");
+            $"{segment.Language}[{segment.StartWordIndex}-{segment.StartWordIndex + segment.WordCount - 1}]:\"{Preview(segment.Text)}\"");
         OnPageSpikeLog.AppendLine(
-            $"[AutoSwitch] candidates={string.Join(",", candidates)} core={string.Join(",", segmentation.CoreLanguages)} default={defaultLanguage} margin={segmentation.Margin:F1} segments: {string.Join(" | ", parts)}");
+            $"[AutoSwitch] session={session} surface={surface} candidates={string.Join(",", candidates)} core={string.Join(",", segmentation.CoreLanguages)} default={defaultLanguage} margin={segmentation.Margin:F1} segments: {string.Join(" | ", parts)}");
         // Per-word top evidence + chosen language, so a missed or
         // false switch is diagnosable from the log alone.
         OnPageSpikeLog.AppendLine(
             $"[AutoSwitch] words: {string.Join(" ", segmentation.WordEvidence)}");
 
         static string Preview(string text) =>
-            text.Length <= 40 ? text : text[..40] + "…";
+            text.Length <= 120 ? text : text[..120] + "…";
     }
 
     /// <summary>Guess the language of a text when the source language

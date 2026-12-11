@@ -12,6 +12,12 @@ internal static class OnPageSpikeLog
     // Full path of the spike log (same folder as windows.log, so Manh finds it next to it).
     public static string LogPath => Path.Combine(AppPaths.LocalDataDirectory, "onpage-spike.log");
 
+    // Shared listen-session id: each auto-switch segmentation starts
+    // a session, the highlight session of the same paragraph logs
+    // the same id, so the two can be paired in a long log.
+    public static int CurrentSessionId { get; private set; }
+    public static int NextSessionId() => ++CurrentSessionId;
+
     // Running version for the log header (Manh 2026-12-09: the company log
     // must say which build ran, so he does not have to write the version
     // by hand). Full version = assembly version + CI run number (build.yml

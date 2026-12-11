@@ -189,7 +189,7 @@ public sealed class ContinuousListenController
         var segmentation = LanguageSegmenter.Segment(
             text, defaultLanguage, candidates,
             SystemSpeechService.ListeningCoreLanguages());
-        SystemSpeechService.LogAutoSwitch(candidates, defaultLanguage, segmentation);
+        SystemSpeechService.LogAutoSwitch(candidates, defaultLanguage, segmentation, "on-page");
         _segments = segmentation.Segments;
         _segmentIndex = -1;
         CurrentSegment = null;

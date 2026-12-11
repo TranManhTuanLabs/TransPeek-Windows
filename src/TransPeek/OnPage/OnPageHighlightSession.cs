@@ -136,7 +136,7 @@ public sealed class OnPageHighlightSession
         // "highlight chạy vượt trước word đang đọc").
         _currentWpm = 0;
         RefreshInterval();
-        OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
+        OnPageSpikeLog.AppendLine($"[Spike] highlight session start session={OnPageSpikeLog.CurrentSessionId} speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
         LogHighlightStructure();
         _timer.Start();
         // Timer witness (this round): proves Start() actually left
@@ -484,7 +484,7 @@ public sealed class OnPageHighlightSession
             _lastLoggedSentence = _sentenceIndex;
             var cluster = ClusterContaining(range);
             OnPageSpikeLog.AppendLine(
-                $"[Highlight] word={_wordIndex} sentence={_sentenceIndex}/{_map.Sentences.Count} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\" cluster={cluster} sentenceFrames={sentenceFrames.Count} wordDrawn={!wordRect.IsEmpty} clusterDrawn={!clusterRect.IsEmpty}");
+                $"[Highlight] session={OnPageSpikeLog.CurrentSessionId} word={_wordIndex} sentence={_sentenceIndex}/{_map.Sentences.Count} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\" cluster={cluster} sentenceFrames={sentenceFrames.Count} wordRect={RectText(wordRect)} sentenceRect={RectText(sentenceRect)} clusterRect={RectText(clusterRect)}");
         }
         _overlay.UpdateHighlight(new HighlightFrame(sentenceFrames, wordRect, clusterRect, lineRect));
     }
@@ -528,10 +528,15 @@ public sealed class OnPageHighlightSession
             var cluster = _clusters[i];
             if (sentence.StartWordIndex >= cluster.StartWordIndex
                 && sentence.StartWordIndex < cluster.StartWordIndex + cluster.WordCount)
-                return $"{i}/{_clusters.Count} words={cluster.StartWordIndex}-{cluster.StartWordIndex + cluster.WordCount - 1}";
+                return $"{i}/{_clusters.Count} words={cluster.StartWordIndex}-{cluster.StartWordIndex + cluster.WordCount - 1} \"{Preview(cluster)}\"";
         }
         return "none";
     }
+
+    // Compact rect for log lines: empty vs position/size tells a
+    // missing frame from a misplaced one.
+    private static string RectText(Rectangle rect) =>
+        rect.IsEmpty ? "empty" : $"({rect.X},{rect.Y} {rect.Width}x{rect.Height})";
 
     // Short text preview of a word range for log lines.
     private string Preview(TokenRange range)

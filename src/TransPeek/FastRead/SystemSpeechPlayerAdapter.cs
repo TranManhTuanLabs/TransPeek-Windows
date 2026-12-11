@@ -73,7 +73,7 @@ public sealed class SystemSpeechPlayerAdapter : IWordPlayerSpeaker
             text, languageCode, candidates,
             SystemSpeechService.ListeningCoreLanguages());
         _segments = segmentation.Segments;
-        SystemSpeechService.LogAutoSwitch(candidates, languageCode, segmentation);
+        SystemSpeechService.LogAutoSwitch(candidates, languageCode, segmentation, "reader");
         _segmentIndex = -1;
         if (_segments.Count == 0)
             return false;
