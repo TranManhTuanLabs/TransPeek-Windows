@@ -139,7 +139,9 @@ che nhau; vạch và gạch chân đặc nên đọc rõ trên cùng.
 - **Hex field lives in the picker.** The hex text next to the well
   only shows the current value; change the color with the well
   (system color panel), a preset swatch, or the hex field inside the
-  color picker (type or paste #RRGGBB) — Manh 2026-12-11.
+  color picker (type or paste #RRGGBB) — Manh 2026-12-11. No guard
+  against a bad pick: Reset or a preset swatch is the way back — no
+  block or extra confirmation when typing hex.
 - **Cụm (paragraph) là nhóm câu quanh câu đang đọc, tách theo ranh giới
   đoạn.** Controller tách text của block thành đoạn tại: dòng trống (2+
   lần xuống dòng giữa các câu), 1 lần xuống dòng (1), hoặc câu sau thụt
