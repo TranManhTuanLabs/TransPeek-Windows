@@ -65,14 +65,16 @@ public sealed class LanguageSegmenterTests
     [Fact]
     public void ShortSegment_MergesIntoPrevious()
     {
-        // "mat" alone is one English word at the end: too short to
-        // switch for, so it keeps the Vietnamese voice before it.
+        // Sequence-scored trial: "mat" is a real English content
+        // word, so it switches even alone at the end (no blanket
+        // minimum segment); only weak shared words inherit.
         var result = LanguageSegmenter.Segment("The cat ngồi trên mat", "en");
-        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(3, result.Segments.Count);
         Assert.Equal("en", result.Segments[0].Language);
         Assert.Equal("The cat", result.Segments[0].Text);
         Assert.Equal("vi", result.Segments[1].Language);
-        Assert.Equal("ngồi trên mat", result.Segments[1].Text);
+        Assert.Equal("ngồi trên", result.Segments[1].Text);
+        Assert.Equal("en", result.Segments[2].Language);
     }
 
     [Fact]

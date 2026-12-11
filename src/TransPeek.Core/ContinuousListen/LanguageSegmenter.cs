@@ -48,11 +48,13 @@ public static class LanguageSegmenter
     // word; changing voice costs SwitchCost, entering an extra
     // (installed-voice-only) language costs more, so an extra needs
     // a clear run while a core language may switch on one strong
-    // word. Starting away from the default costs half a switch.
+    // word. No start cost: the core prior already prefers the
+    // default, and a start cost made an unknown first word open
+    // in the default voice instead of following its neighbours.
     private const double CorePrior = 0.55;
     private const double SwitchCost = 1.8;
     private const double ExtraEntryCost = 1.2;
-    private const double StartCost = 1.0;
+    private const double StartCost = 0;
 
     // Split text into language segments. allowedLanguages is the
     // candidate set (hybrid: formula ∪ installed-voice languages,

@@ -232,7 +232,7 @@ public static class LanguageDetector
             if (!words.Contains(stripped))
                 continue;
             inDictionary = true;
-            var value = stripped.Length <= 3 ? 1.2 : stripped.Length == 4 ? 3 : 4.5;
+            var value = stripped.Length <= 2 ? 1.2 : stripped.Length == 3 ? 2.2 : stripped.Length == 4 ? 3 : 4.5;
             if (sentenceStart && char.IsUpper(stripped[0]))
                 value *= 0.6;
             Add(lang, value);
