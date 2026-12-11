@@ -288,11 +288,14 @@ public sealed class OnPageHighlightSession
 
     // Words per minute the voice actually speaks at SpeechRate 1.0x
     // (an estimate — the TTS rate, not the RSVP reading speed):
-    // 150 wpm at 1.0x, scaled linearly (4.0x is 600 wpm). The
+    // 175 wpm at 1.0x, scaled linearly (company log #394: the
+    // Vietnamese voice at rate 1.2 measured 183-248 wpm per segment,
+    // ~210 average = 175 base; the old 150 base lagged, resync
+    // snaps up to +11 words). The
     // segment boundary caps any error to one segment; the resync /
     // waiting logs below calibrate this number on the next log round
     // (steady snaps mean raise it, steady waiting means lower it).
-    private const double BaseWpmAtSpeechRate1 = 150;
+    private const double BaseWpmAtSpeechRate1 = 175;
 
     // The timer's pace at the current speech rate.
     private static int SpeechWpm()

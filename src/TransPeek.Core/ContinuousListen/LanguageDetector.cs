@@ -145,9 +145,20 @@ public static class LanguageDetector
             if (lang == "en" && match != "en")
                 shared = true;
         }
-        if (match is null)
-            return null;
-        return (match, shared || stripped.Length <= 3);
+        if (match is not null)
+            return (match, shared || stripped.Length <= 3);
+
+        // Unknown plain-ASCII word: weak English evidence when
+        // English is a candidate and the word is not undiacritized
+        // Vietnamese. Company log #394: "stay focused and trust the
+        // process" was read with the Vietnamese voice because none
+        // of those words are in the common list. Weak means a lone
+        // loanword ("team") still inherits; a run switches.
+        if (IsCandidate("en") && stripped.Length >= 3
+            && stripped.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '\'')
+            && !UndiacritizedVietnamese.Contains(stripped))
+            return ("en", true);
+        return null;
     }
 
     // The dominant language of a text among the candidates, by
@@ -227,6 +238,11 @@ public static class LanguageDetector
         ["ro"] = Words("și cel care în un o pe că nu este sunt fost fi avea face spune ști vedea merge veni da lua găsi gândi simți vorbi astăzi mâine ieri mulțumesc vă rog da bărbat femeie copil zi noapte timp casă lume viață mână ochi oră lucru persoană țară moment întrebare muncă guvern exemplu familie corp problemă loc lună săptămână ușă aer apă pământ foc prieten carte oraș istorie întotdeauna niciodată adesea aici acolo apoi deci pentru că când unde cine ce cum cât mult puțin bine rău nou mare mic primul ultimul altul același eu tu el ea noi voi ei ele meu tău său nostru vostru lor"),
         ["hu"] = Words("a az és hogy nem van volt lesz lenni csinálni mondani tudni látni menni jönni adni venni találni gondolni érezni beszélni ma holnap tegnap köszönöm kérem igen férfi nő gyermek nap éjszaka idő ház világ élet kéz szem óra dolog személy ország pillanat kérdés munka kormány példa család test probléma hely hónap hét ajtó levegő víz föld tűz barát könyv város történelem mindig soha gyakran itt ott aztán tehát mert mikor hol ki mi hogyan mennyi sok kevés jól rosszul új nagy kicsi első utolsó másik ugyanaz én te ő mi ti ők enyém tiéd övé miénk tiétek övék"),
     };
+
+    // Common Vietnamese words written without diacritics — never
+    // weak-English evidence.
+    private static readonly HashSet<string> UndiacritizedVietnamese = Words(
+        "trong khong duoc nguoi viec hom nay minh ban cung nhu theo tren duoi truoc sau khi thi ma cua cho voi den vao len xuong lam noi nghe doc viet hoc biet muon can phai nen hay rat qua nua roi dang chua van con moi cac nhung mot hai bon nam bay tam chin muoi xin chao cam on the nao gi dau sao vay nhe day kia ay nay do kia chung ta ho anh chi em ong ba co chu bac");
 
     // Build a case-insensitive word set from a space-separated list.
     private static HashSet<string> Words(string list) =>

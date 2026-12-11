@@ -209,6 +209,18 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
+    public void UnknownAsciiRun_SwitchesToEnglish()
+    {
+        // Company log #394: English words outside the common list
+        // ("stay focused and trust the process") were read with the
+        // Vietnamese voice. An unknown ASCII run is weak English.
+        var result = LanguageSegmenter.Segment(
+            "Hôm nay mình họp stay focused and trust the process nhé.", "vi",
+            ["en", "vi"]);
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
     public void DetectDominant_PicksStrongWordMajority()
     {
         Assert.Equal("fr", LanguageDetector.DetectDominant(
