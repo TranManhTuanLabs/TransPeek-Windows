@@ -32,8 +32,8 @@ public static class LanguageDetector
         ['ü'] = ["de", "tr", "es", "et", "hu"],
         ['é'] = ["fr", "es", "it", "pt", "ca"], ['è'] = ["fr", "it", "ca"],
         ['à'] = ["fr", "it", "pt", "ca"], ['ç'] = ["fr", "pt", "tr", "ca"],
-        ['â'] = ["fr", "vi", "ro", "pt"], ['ê'] = ["fr", "vi", "pt"],
-        ['ô'] = ["fr", "vi", "pt", "sk"], ['î'] = ["fr", "ro", "it"],
+        ['â'] = ["vi", "fr", "ro", "pt"], ['ê'] = ["vi", "fr", "pt"],
+        ['ô'] = ["vi", "fr", "pt", "sk"], ['î'] = ["fr", "ro", "it"],
         ['ï'] = ["fr", "nl"], ['ë'] = ["fr", "nl"], ['ù'] = ["fr", "it"],
         ['ò'] = ["it", "ca"], ['ì'] = ["it"],
         ['á'] = ["es", "pt", "hu", "cs", "sk", "is"], ['í'] = ["es", "pt", "cs", "sk", "is"],
@@ -101,18 +101,29 @@ public static class LanguageDetector
         if (IsCandidate("vi") && stripped.Any(c => VietnameseToneLetters.Contains(c)))
             return ("vi", false);
 
-        // Diacritic signature: decide when one candidate remains.
-        HashSet<string>? signature = null;
+        // Diacritic signature: one candidate remaining decides
+        // strongly; several remaining is weak evidence for the
+        // first (priority order) — it counts only next to a strong
+        // word of that language, so "trên" (ê) follows Vietnamese
+        // neighbours and "être" follows French ones.
+        List<string>? signature = null;
         foreach (var c in stripped)
         {
             if (Signatures.TryGetValue(char.ToLowerInvariant(c), out var langs))
             {
                 signature ??= [];
-                signature.UnionWith(langs.Where(IsCandidate));
+                foreach (var lang in langs.Where(IsCandidate))
+                {
+                    if (!signature.Contains(lang))
+                        signature.Add(lang);
+                }
             }
         }
         if (signature is { Count: 1 })
-            return (signature.Single(), false);
+            return (signature[0], false);
+        if (signature is { Count: > 1 }
+            && !CommonWords.Any(pair => IsCandidate(pair.Key) && pair.Value.Contains(stripped)))
+            return (signature[0], true);
 
         // Common-word lists: exactly one candidate list containing
         // the word decides; several lists (shared function words
