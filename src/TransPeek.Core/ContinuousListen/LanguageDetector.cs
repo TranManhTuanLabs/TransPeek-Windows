@@ -237,7 +237,12 @@ public static class LanguageDetector
                 value *= 0.6;
             Add(lang, value);
         }
-        if (UndiacritizedVietnamese.Contains(stripped))
+        // Undiacritized Vietnamese scores only when the word is not
+        // also common English ("the" is Vietnamese "thế" without
+        // marks, but in mixed text it is English far more often —
+        // it blocked "the cat" from switching, CI #397/#398).
+        if (UndiacritizedVietnamese.Contains(stripped)
+            && !CommonWords["en"].Contains(stripped))
             Add("vi", 2.5);
 
         // Unknown plain-ASCII word: weak English, stronger with
