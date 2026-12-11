@@ -69,8 +69,11 @@ public sealed class SystemSpeechPlayerAdapter : IWordPlayerSpeaker
             return false;
         var epoch = ++_epoch;
         var candidates = SystemSpeechService.ListeningCandidates();
-        _segments = LanguageSegmenter.Segment(text, languageCode, candidates).Segments;
-        SystemSpeechService.LogAutoSwitch(candidates, languageCode, _segments);
+        var segmentation = LanguageSegmenter.Segment(
+            text, languageCode, candidates,
+            SystemSpeechService.ListeningCoreLanguages());
+        _segments = segmentation.Segments;
+        SystemSpeechService.LogAutoSwitch(candidates, languageCode, segmentation);
         _segmentIndex = -1;
         if (_segments.Count == 0)
             return false;

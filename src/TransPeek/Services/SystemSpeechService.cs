@@ -98,18 +98,27 @@ public sealed class SystemSpeechService : IDisposable
     public static List<string> ListeningCandidates() =>
         App.Settings.EffectiveListeningLanguages(InstalledVoiceLanguages);
 
+    // Core tier for sequence scoring: the formula set (English +
+    // system + source + target) without installed-voice extras.
+    public static List<string> ListeningCoreLanguages() =>
+        App.Settings.EffectiveListeningLanguages();
+
     // Auto-switch diagnostic (Manh 2026-12-12): one line per spoken
     // paragraph/phrase — candidate set, default language, and the
     // segments chosen, so a skipped switch is visible in the log
     // instead of guessed from listening.
     public static void LogAutoSwitch(
         IReadOnlyList<string> candidates, string defaultLanguage,
-        IReadOnlyList<LanguageSegment> segments)
+        Segmentation segmentation)
     {
-        var parts = segments.Select(segment =>
+        var parts = segmentation.Segments.Select(segment =>
             $"{segment.Language}({segment.WordCount}):\"{Preview(segment.Text)}\"");
         OnPageSpikeLog.AppendLine(
-            $"[AutoSwitch] candidates={string.Join(",", candidates)} default={defaultLanguage} segments: {string.Join(" | ", parts)}");
+            $"[AutoSwitch] candidates={string.Join(",", candidates)} core={string.Join(",", segmentation.CoreLanguages)} default={defaultLanguage} margin={segmentation.Margin:F1} segments: {string.Join(" | ", parts)}");
+        // Per-word top evidence + chosen language, so a missed or
+        // false switch is diagnosable from the log alone.
+        OnPageSpikeLog.AppendLine(
+            $"[AutoSwitch] words: {string.Join(" ", segmentation.WordEvidence)}");
 
         static string Preview(string text) =>
             text.Length <= 40 ? text : text[..40] + "…";

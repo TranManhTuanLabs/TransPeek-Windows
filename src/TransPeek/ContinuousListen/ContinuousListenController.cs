@@ -186,8 +186,10 @@ public sealed class ContinuousListenController
     public async Task<bool> SpeakSegmentsAsync(string text, string defaultLanguage, SegmentGapKind firstGapKind)
     {
         var candidates = SystemSpeechService.ListeningCandidates();
-        var segmentation = LanguageSegmenter.Segment(text, defaultLanguage, candidates);
-        SystemSpeechService.LogAutoSwitch(candidates, defaultLanguage, segmentation.Segments);
+        var segmentation = LanguageSegmenter.Segment(
+            text, defaultLanguage, candidates,
+            SystemSpeechService.ListeningCoreLanguages());
+        SystemSpeechService.LogAutoSwitch(candidates, defaultLanguage, segmentation);
         _segments = segmentation.Segments;
         _segmentIndex = -1;
         CurrentSegment = null;
