@@ -211,14 +211,27 @@ public sealed class AppSettings
     /// no auto-switching, one voice.</summary>
     public List<string>? ListeningLanguages { get; set; }
 
-    // The effective auto-switch set: the chosen languages, or
-    // English + the system language when not chosen yet.
+    // The effective auto-switch set: the chosen languages, or the
+    // mac design default (TTS_WORD_SYNC_HIGHLIGHT.md §7): English
+    // (fallback) + system language + target + source when chosen
+    // explicitly, deduplicated — no hardcoded pair.
     public List<string> EffectiveListeningLanguages()
     {
         if (ListeningLanguages is not null)
             return ListeningLanguages;
-        var system = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-        return system == "en" ? ["en"] : ["en", system];
+        var set = new List<string> { "en" };
+        void Add(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code) || code == LanguageCode.Auto)
+                return;
+            var two = code.Split('-')[0].ToLowerInvariant();
+            if (!set.Contains(two))
+                set.Add(two);
+        }
+        Add(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+        Add(TargetLanguage);
+        Add(SourceLanguage);
+        return set;
     }
 
     // --- Fast Read / RSVP (feature/fast-read-rsvp) ---
