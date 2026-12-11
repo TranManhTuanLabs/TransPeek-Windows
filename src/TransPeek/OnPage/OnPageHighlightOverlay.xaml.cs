@@ -241,8 +241,7 @@ public sealed partial class OnPageHighlightOverlay : Window
         if (OnPageHighlightStyle.BlockShown && !_paragraphRect.IsEmpty)
             AddFill(ToDips(_paragraphRect, _windowBounds, _scale), OnPageHighlightStyle.BlockColor, FillAlpha);
         // Bước 3 cluster fill: the group of sentences around the
-        // current one. Only set when the paragraph holds more than one
-        // cluster (a single cluster is the whole block, already covered).
+        // current one, painted even for a single cluster (direction A).
         if (OnPageHighlightStyle.ParagraphShown && _clusterRectDips.HasValue)
             AddFill(_clusterRectDips.Value, OnPageHighlightStyle.ParagraphColor, FillAlpha);
         // Bước 2 sentence fill: the current sentence's merged strips.
