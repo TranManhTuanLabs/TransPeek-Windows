@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TransPeek.Core.Settings;
+using TransPeek.Core.Translation;
 using TransPeek.OnPage;
 using TransPeek.Services;
 using Windows.Media.SpeechSynthesis;
@@ -57,9 +58,7 @@ public sealed partial class TtsPage : Page
         AutoPlayTranslationToggle.IsOn = s.AutoPlayTranslation;
         PopulateVoices(EnglishVoiceCombo, "en", s.EnglishVoiceId);
         PopulateVoices(VietnameseVoiceCombo, "vi", s.VietnameseVoiceId);
-        var listening = s.EffectiveListeningLanguages();
-        ListeningEnglishToggle.IsOn = listening.Contains("en");
-        ListeningVietnameseToggle.IsOn = listening.Contains("vi");
+        BuildListeningLanguages();
         TestLanguageCombo.SelectedIndex = 0;
         BuildHighlightColors();
         _loading = false;
@@ -190,18 +189,52 @@ public sealed partial class TtsPage : Page
         Save();
     }
 
-    // Listening languages: write the explicit chosen set (both off
-    // = empty list = no auto-switching, one voice).
+    // Listening languages: one toggle per candidate language from
+    // the hybrid set (formula + installed voices), all on by
+    // default (Auto). Toggling writes the explicit chosen set
+    // (all off = empty list = no auto-switching, one voice).
+    private void BuildListeningLanguages()
+    {
+        ListeningLanguagesPanel.Children.Clear();
+        var candidates = App.Settings.EffectiveListeningLanguages(
+            SystemSpeechService.InstalledVoiceLanguages);
+        // Show every candidate even when an explicit set excludes
+        // some: union of the hybrid set and the chosen set.
+        var shown = candidates
+            .Union(App.Settings.ListeningLanguages ?? [])
+            .OrderBy(code => LanguageDisplayName(code))
+            .ToList();
+        foreach (var code in shown)
+        {
+            var toggle = new ToggleSwitch
+            {
+                Header = LanguageDisplayName(code),
+                Tag = code,
+                OnContent = "On",
+                OffContent = "Off",
+                IsOn = candidates.Contains(code),
+            };
+            toggle.Toggled += OnListeningLanguageToggled;
+            ListeningLanguagesPanel.Children.Add(toggle);
+        }
+    }
+
+    // Display name for a language code (English name from the
+    // supported-languages table, else the code itself).
+    private static string LanguageDisplayName(string code) =>
+        LanguageCode.Supported
+            .FirstOrDefault(entry => entry.Code == code).EnglishName
+        ?? code.ToUpperInvariant();
+
     private void OnListeningLanguageToggled(object sender, RoutedEventArgs e)
     {
         if (_loading)
             return;
-        var chosen = new List<string>();
-        if (ListeningEnglishToggle.IsOn)
-            chosen.Add("en");
-        if (ListeningVietnameseToggle.IsOn)
-            chosen.Add("vi");
-        App.Settings.ListeningLanguages = chosen;
+        App.Settings.ListeningLanguages = ListeningLanguagesPanel.Children
+            .OfType<ToggleSwitch>()
+            .Where(toggle => toggle.IsOn)
+            .Select(toggle => (string)toggle.Tag)
+            .ToList();
         Save();
     }
 

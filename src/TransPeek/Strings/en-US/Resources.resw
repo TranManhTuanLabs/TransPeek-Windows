@@ -614,13 +614,7 @@
     <value>Listening languages</value>
   </data>
   <data name="Settings.Tts.ListeningLanguagesNote.Text" xml:space="preserve">
-    <value>The voice switches automatically between these languages while listening and reading. Turn both off to keep one voice.</value>
-  </data>
-  <data name="Settings.Tts.ListeningEnglish.Header" xml:space="preserve">
-    <value>English</value>
-  </data>
-  <data name="Settings.Tts.ListeningVietnamese.Header" xml:space="preserve">
-    <value>Vietnamese</value>
+    <value>The voice switches automatically between languages with installed voices while listening and reading. Turn a language off to exclude it; turn all off to keep one voice.</value>
   </data>
   <data name="Settings.Tts.Test.Text" xml:space="preserve">
     <value>Test</value>
