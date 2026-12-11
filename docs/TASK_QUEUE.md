@@ -158,7 +158,7 @@ Manh duyệt gộp nhánh on-page lên main (09:36) — giai đoạn 1: merge ma
 ## Vòng 12/12 — Paragraph hướng A (nhánh feature/onpage-highlight)
 
 - [ ] **Paragraph luôn tô cụm hiện tại kể cả 1 cụm (hướng A — Manh chốt 2026-12-12, giống mac)** (Windows — TransPeek-Windows, nhánh feature/onpage-highlight): bỏ điều kiện chặn 1 cụm trong `ClusterRectFor`; trùng màu với Block thì user tự tắt 1 lớp. Kèm log exception trong `SpeakAsync` (nợ từ log công ty #374). Chờ Manh test bản nhánh ở công ty.
-- [ ] **Trước khi gộp nhánh này lên main: trả Default highlight về đúng spec/mac** (chỉ Word + Underline bật; Line, Sentence, Paragraph, Block tắt). Nhánh tạm bật Paragraph mặc định để test (Manh 2026-12-12); main hiện tại vẫn đang Block + Line bật mặc định từ bước 1 (đã gộp PR #11).
+- [ ] **Trước khi gộp nhánh này lên main: trả Default highlight về đúng spec/mac** (chỉ Word + Underline bật; Line, Sentence, Paragraph, Block tắt). Nhánh tạm bật tất cả 6 lớp mặc định để test (Manh 2026-12-12); main hiện tại vẫn đang Block + Line bật mặc định từ bước 1 (đã gộp PR #11).
 
 ## Liên kết
 

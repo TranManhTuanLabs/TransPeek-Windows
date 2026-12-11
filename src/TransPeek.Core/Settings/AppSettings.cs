@@ -282,9 +282,9 @@ public sealed class AppSettings
     // no opacity setting exists). A bad hex (only possible by editing
     // settings.json by hand) falls back to the layer's default when
     // read. Spec defaults: Word + Underline ON only (mac parity).
-    // This branch temporarily defaults Paragraph ON for company
-    // testing (Manh 2026-12-12); before merging to main, reset all
-    // Shown defaults to spec — Line + Block OFF too (see TASK_QUEUE).
+    // This branch temporarily defaults ALL layers ON for testing
+    // (Manh 2026-12-12); before merging to main, reset all Shown
+    // defaults to spec — Line + Block OFF too (see TASK_QUEUE).
     public string HighlightUnderlineHex { get; set; } = "#5666F0";
     public string HighlightLineHex { get; set; } = "#8CBFFF";
     public string HighlightWordHex { get; set; } = "#5666F0";
@@ -294,7 +294,7 @@ public sealed class AppSettings
     public bool HighlightUnderlineShown { get; set; } = true;
     public bool HighlightLineShown { get; set; } = true;
     public bool HighlightWordShown { get; set; } = true;
-    public bool HighlightSentenceShown { get; set; } = false;
+    public bool HighlightSentenceShown { get; set; } = true;
     public bool HighlightParagraphShown { get; set; } = true;
     public bool HighlightBlockShown { get; set; } = true;
     /// <summary>Which unit the vertical bar follows: "Sentence"
