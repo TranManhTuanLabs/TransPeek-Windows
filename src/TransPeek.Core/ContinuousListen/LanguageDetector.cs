@@ -161,6 +161,106 @@ public static class LanguageDetector
         return null;
     }
 
+    // Per-word evidence scores for every candidate (sequence-scored
+    // auto-switch, Manh approved trial 2026-12-12): overlap is NOT
+    // collapsed to one winner — "in" scores for en/de/nl alike and
+    // the segmenter's whole-sequence path decides. Neutral tokens
+    // (numbers, URLs, code-like) score zero everywhere.
+    public static Dictionary<string, double> ScoreWord(
+        string word, IReadOnlyCollection<string> candidates, bool sentenceStart = false)
+    {
+        var scores = new Dictionary<string, double>();
+        void Add(string lang, double value)
+        {
+            if (candidates.Contains(lang))
+                scores[lang] = scores.GetValueOrDefault(lang) + value;
+        }
+        var stripped = word.Trim()
+            .TrimStart('\'', '"', '(', '[', '{', '«', '“')
+            .TrimEnd('\'', '"', ')', ']', '}', '.', ',', ';', ':', '!', '?', '»', '”');
+        if (stripped.Length == 0 || stripped.All(char.IsDigit)
+            || stripped.Contains("://") || stripped.Contains('@'))
+            return scores;
+
+        // Script evidence: kana means Japanese; a distinctive letter
+        // decides inside a shared script; otherwise the whole script
+        // family scores (the path picks among its members).
+        string[]? scriptLanguages = null;
+        foreach (var c in stripped)
+        {
+            if (DistinctiveLetters.TryGetValue(c, out var distinctive))
+                Add(distinctive, 8);
+            var family = ScriptFamily(c);
+            if (family is null)
+                continue;
+            if (family[0] == "ja")
+            {
+                Add("ja", 8);
+                return scores;
+            }
+            scriptLanguages ??= family;
+        }
+        if (scriptLanguages is not null)
+        {
+            foreach (var lang in scriptLanguages)
+                Add(lang, 8);
+            return scores;
+        }
+
+        // Vietnamese tone marks are unique to Vietnamese.
+        if (stripped.Any(c => VietnameseToneLetters.Contains(c)))
+            Add("vi", 8);
+
+        // Diacritic signatures score every language using the letter.
+        foreach (var c in stripped)
+        {
+            if (Signatures.TryGetValue(char.ToLowerInvariant(c), out var langs))
+            {
+                var present = langs.Where(candidates.Contains).ToList();
+                foreach (var lang in present)
+                    Add(lang, present.Count == 1 ? 6 : 2.5);
+            }
+        }
+
+        // Dictionary membership: longer words are stronger evidence;
+        // a shared short function word scores weakly for all its
+        // languages. A capitalised sentence-start word is discounted
+        // (it may be a name — neighbours decide, not the capital).
+        var inDictionary = false;
+        foreach (var (lang, words) in CommonWords)
+        {
+            if (!words.Contains(stripped))
+                continue;
+            inDictionary = true;
+            var value = stripped.Length <= 3 ? 1.2 : stripped.Length == 4 ? 3 : 4.5;
+            if (sentenceStart && char.IsUpper(stripped[0]))
+                value *= 0.6;
+            Add(lang, value);
+        }
+        if (UndiacritizedVietnamese.Contains(stripped))
+            Add("vi", 2.5);
+
+        // Unknown plain-ASCII word: weak English, stronger with
+        // letters Vietnamese lacks (f/j/w/z) or English suffixes.
+        if (!inDictionary && stripped.Length >= 3
+            && stripped.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '\'')
+            && !UndiacritizedVietnamese.Contains(stripped))
+        {
+            var value = 1.6;
+            var lower = stripped.ToLowerInvariant();
+            if (lower.Any(c => c is 'f' or 'j' or 'w' or 'z'))
+                value += 1;
+            if (lower.EndsWith("ing") || lower.EndsWith("ed")
+                || lower.EndsWith("tion") || lower.EndsWith("ly")
+                || lower.EndsWith("ness") || lower.EndsWith("ment"))
+                value += 2;
+            if (sentenceStart && char.IsUpper(stripped[0]))
+                value *= 0.6;
+            Add("en", value);
+        }
+        return scores;
+    }
+
     // The dominant language of a text among the candidates, by
     // strong-word count; null when nothing classifies. Used as the
     // default voice when the source language is Auto.

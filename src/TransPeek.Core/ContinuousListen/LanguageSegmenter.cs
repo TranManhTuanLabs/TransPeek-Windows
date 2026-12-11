@@ -1,15 +1,16 @@
-// Language segmenter (bước 2 on-page highlight): split spoken text
-// into runs of one language — one segment = one utterance = one
-// voice. Lives in Core (not in the spike) because auto-switch Layer 2
-// (TASK_QUEUE item 4) reuses it for the reader + the float icon.
-// Classification is LanguageDetector's job (hybrid design, Manh
-// 2026-12-12): script + diacritic signatures + common-word lists,
-// constrained to the candidate languages; unknown words inherit the
-// neighbouring language — never guessed on their own.
-// Short-word rule (mac parity, Manh 2026-12-12): a common word of
-// 3 letters or fewer is weak evidence — it only counts in a run of
-// 2+ weak words of its language or next to a strong word of the
-// same language; alone inside another language it inherits.
+// Language segmenter: split spoken text into runs of one language —
+// one segment = one utterance = one voice. Sequence-scored
+// auto-switch (Manh approved trial 2026-12-12, mac doc
+// TTS_WORD_SYNC_HIGHLIGHT.md §7 "Experimental direction"): every
+// word scores evidence for every candidate language
+// (LanguageDetector.ScoreWord) and a Viterbi path picks the best
+// whole-sequence language assignment — word evidence + core prior,
+// minus a switch cost per voice change. Neighbours pull ambiguous
+// short words into the right run ("máy in mới" stays Vietnamese,
+// "open settings in app" is one English run). No blanket minimum
+// segment: a strong lone word switches, a weak shared word does
+// not. The previous per-word rules are the rollback baseline if
+// live logs prove this worse.
 
 namespace TransPeek.Core.ContinuousListen;
 
@@ -19,8 +20,15 @@ namespace TransPeek.Core.ContinuousListen;
 public sealed record LanguageSegment(string Text, string Language, int StartWordIndex, int WordCount);
 
 /// <summary>The segmentation of a text: the word list (same split as
-/// TokenIndexMap.Words) plus the language segments over it.</summary>
-public sealed record Segmentation(IReadOnlyList<string> Words, IReadOnlyList<LanguageSegment> Segments);
+/// TokenIndexMap.Words) plus the language segments over it, and the
+/// diagnostic evidence (candidate tiers, per-word top scores, score
+/// margin) the auto-switch log prints.</summary>
+public sealed record Segmentation(
+    IReadOnlyList<string> Words,
+    IReadOnlyList<LanguageSegment> Segments,
+    IReadOnlyList<string> CoreLanguages,
+    IReadOnlyList<string> WordEvidence,
+    double Margin);
 
 /// <summary>Which silence the next SpeakAsync measures for the gap
 /// probe: none (a session start), a chain continuation (first segment
@@ -35,160 +43,136 @@ public enum SegmentGapKind
 
 public static class LanguageSegmenter
 {
-    // A segment shorter than this is "too short to switch for"
-    // (spec: a too-short segment keeps the current voice) — it folds
-    // into its neighbour instead of costing a voice switch for one
-    // word. Tunable; the value is a judgement call, not a measurement.
-    private const int MinSegmentWords = 2;
+    // Path scoring constants (tuned from labelled examples + live
+    // logs, not by ear): a core language earns a small prior per
+    // word; changing voice costs SwitchCost, entering an extra
+    // (installed-voice-only) language costs more, so an extra needs
+    // a clear run while a core language may switch on one strong
+    // word. Starting away from the default costs half a switch.
+    private const double CorePrior = 0.55;
+    private const double SwitchCost = 1.8;
+    private const double ExtraEntryCost = 1.2;
+    private const double StartCost = 1.0;
 
-    // Marker prefix for a weak-evidence word (short-word rule):
-    // "?en" = weak English. Never a real language code — resolved
-    // to its language or null before inheritance runs.
-    private const string WeakPrefix = "?";
-
-    // Split text into language segments. A text in one language is a
-    // single segment (the whole paragraph) — identical behaviour to
-    // the pre-step-2 chain. Empty text has no segments. When
-    // allowedLanguages is given (the listening-languages setting),
-    // only those languages may switch the voice; anything else is
-    // treated as unknown and inherits. An empty allowed list means
-    // no switching at all — one segment in the default language.
+    // Split text into language segments. allowedLanguages is the
+    // candidate set (hybrid: formula ∪ installed-voice languages,
+    // or the user's explicit restriction; empty = no switching).
+    // coreLanguages (source/target/system/English/fallback) get the
+    // prior bonus; the default and the paragraph-dominant language
+    // are always core.
     public static Segmentation Segment(
-        string? text, string defaultLanguage, IReadOnlyList<string>? allowedLanguages = null)
+        string? text, string defaultLanguage,
+        IReadOnlyList<string>? allowedLanguages = null,
+        IReadOnlyList<string>? coreLanguages = null)
     {
         var tokens = TextTokenizer.Tokenize(text);
         var words = tokens.Select(t => t.Text).ToList();
         if (words.Count == 0)
-            return new Segmentation(words, []);
-        if (allowedLanguages is { Count: > 0 } && !allowedLanguages.Contains(defaultLanguage))
-            defaultLanguage = allowedLanguages[0];
-        // First pass: confident classification per word among the
-        // candidate languages (null = unknown / neutral — numbers,
-        // punctuation-only, ambiguous; "?xx" = weak evidence).
-        var languages = new string?[words.Count];
+            return new Segmentation(words, [], [], [], 0);
+        var candidates = allowedLanguages is null
+            ? new List<string> { defaultLanguage, "en", "vi" }.Distinct().ToList()
+            : allowedLanguages.Count > 0
+                ? allowedLanguages.ToList()
+                : [defaultLanguage];
+        if (!candidates.Contains(defaultLanguage))
+            defaultLanguage = candidates[0];
+
+        var core = new HashSet<string> { defaultLanguage, "en" };
+        if (coreLanguages is not null)
+            core.UnionWith(coreLanguages.Where(candidates.Contains));
+        var dominant = LanguageDetector.DetectDominant(text, candidates);
+        if (dominant is not null)
+            core.Add(dominant);
+        core.IntersectWith(candidates);
+
+        // Per-word evidence; a word after sentence-ending
+        // punctuation (or the first) is a sentence start.
+        var evidence = new Dictionary<string, double>[words.Count];
+        var sentenceStart = true;
         for (var i = 0; i < words.Count; i++)
         {
-            languages[i] = LanguageDetector.ClassifyWord(words[i], allowedLanguages) is { } hit
-                ? hit.Weak ? WeakPrefix + hit.Language : hit.Language
-                : null;
+            evidence[i] = LanguageDetector.ScoreWord(words[i], candidates, sentenceStart);
+            sentenceStart = words[i].TrimEnd('"', '\'', ')', ']', '}', '”')
+                .EndsWith('.') || words[i].EndsWith('!') || words[i].EndsWith('?');
         }
-        ResolveWeakWords(languages);
-        // Second pass: an unknown word takes the next word's language
-        // (the voice about to speak — the segmenter sees the whole
-        // paragraph, so an unknown word at a language boundary reads
-        // in the voice coming next, e.g. "xin" in "Hello xin chào..."
-        // is Vietnamese), else the previous word's, else the default
-        // — it never switches the voice on its own.
-        for (var i = 0; i < words.Count; i++)
-        {
-            if (languages[i] is not null)
-                continue;
-            languages[i] = NextResolved(languages, i)
-                ?? PreviousResolved(languages, i)
-                ?? defaultLanguage;
-        }
-        // Group consecutive same-language words into segments.
+
+        var (path, margin) = BestPath(words.Count, candidates, core, defaultLanguage, evidence);
+
         var segments = new List<LanguageSegment>();
         var start = 0;
         for (var i = 1; i <= words.Count; i++)
         {
-            if (i < words.Count && languages[i] == languages[start])
+            if (i < words.Count && path[i] == path[start])
                 continue;
             segments.Add(new LanguageSegment(
                 string.Join(" ", words.GetRange(start, i - start)),
-                languages[start]!,
-                start,
-                i - start));
+                path[start], start, i - start));
             start = i;
         }
-        return new Segmentation(words, MergeShortSegments(segments));
+
+        var wordEvidence = words.Select((word, i) =>
+        {
+            var top = evidence[i].OrderByDescending(pair => pair.Value).Take(2)
+                .Select(pair => $"{pair.Key}:{pair.Value:F1}");
+            return $"{word}[{string.Join(",", top)}->{path[i]}]";
+        }).ToList();
+        return new Segmentation(words, segments, core.ToList(), wordEvidence, margin);
     }
 
-    // Short-word rule: a weak word counts as its language only in
-    // a run of 2+ weak words of that language ("the cat") or next
-    // to a strong word of the same language ("I have"); alone
-    // inside another language ("máy in mới") it is not evidence —
-    // it inherits like an unknown word.
-    private static void ResolveWeakWords(string?[] languages)
+    // Viterbi best language path + margin over the runner-up final
+    // state (small margin = ambiguous, the log shows it).
+    private static (string[] Path, double Margin) BestPath(
+        int wordCount, List<string> candidates, HashSet<string> core,
+        string defaultLanguage, Dictionary<string, double>[] evidence)
     {
-        var i = 0;
-        while (i < languages.Length)
+        var states = candidates.Count;
+        var score = new double[states];
+        var back = new int[wordCount, states];
+        for (var s = 0; s < states; s++)
         {
-            if (languages[i] is not { } marker || !marker.StartsWith(WeakPrefix))
+            score[s] = WordScore(0, candidates[s])
+                - (candidates[s] == defaultLanguage ? 0 : StartCost);
+        }
+        for (var i = 1; i < wordCount; i++)
+        {
+            var next = new double[states];
+            for (var s = 0; s < states; s++)
             {
-                i++;
-                continue;
+                var best = double.NegativeInfinity;
+                var bestFrom = s;
+                for (var from = 0; from < states; from++)
+                {
+                    var value = score[from];
+                    if (from != s)
+                    {
+                        value -= SwitchCost;
+                        if (!core.Contains(candidates[s]))
+                            value -= ExtraEntryCost;
+                    }
+                    if (value > best)
+                    {
+                        best = value;
+                        bestFrom = from;
+                    }
+                }
+                next[s] = best + WordScore(i, candidates[s]);
+                back[i, s] = bestFrom;
             }
-            var language = marker[WeakPrefix.Length..];
-            var start = i;
-            while (i < languages.Length && languages[i] == marker)
-                i++;
-            var runLength = i - start;
-            var nextToStrong = (start > 0 && languages[start - 1] == language)
-                || (i < languages.Length && languages[i] == language);
-            var resolved = runLength >= 2 || nextToStrong ? language : null;
-            for (var j = start; j < i; j++)
-                languages[j] = resolved;
+            score = next;
         }
-    }
+        var ranked = score.Select((value, s) => (value, s))
+            .OrderByDescending(pair => pair.value).ToList();
+        var margin = ranked.Count > 1 ? ranked[0].value - ranked[1].value : ranked[0].value;
+        var path = new string[wordCount];
+        var state = ranked[0].s;
+        for (var i = wordCount - 1; i >= 0; i--)
+        {
+            path[i] = candidates[state];
+            state = back[i, state];
+        }
+        return (path, margin);
 
-    // The nearest resolved language before index i (null when none).
-    private static string? PreviousResolved(string?[] languages, int i)
-    {
-        for (var j = i - 1; j >= 0; j--)
-        {
-            if (languages[j] is not null)
-                return languages[j];
-        }
-        return null;
-    }
-
-    // The nearest resolved language after index i (null when none).
-    private static string? NextResolved(string?[] languages, int i)
-    {
-        for (var j = i + 1; j < languages.Length; j++)
-        {
-            if (languages[j] is not null)
-                return languages[j];
-        }
-        return null;
-    }
-
-    // Fold too-short segments into a neighbour: a single-word segment
-    // costs a full voice switch (synthesis + player restart) for one
-    // word, so it keeps the neighbouring voice instead. A short
-    // segment folds into the previous one, or into the next one when
-    // it is first; a lone short segment (the whole text is one word)
-    // stays as-is — there is nothing to fold into.
-    private static IReadOnlyList<LanguageSegment> MergeShortSegments(List<LanguageSegment> segments)
-    {
-        var merged = new List<LanguageSegment>();
-        foreach (var segment in segments)
-        {
-            if (segment.WordCount >= MinSegmentWords || merged.Count == 0)
-            {
-                merged.Add(segment);
-                continue;
-            }
-            var previous = merged[^1];
-            merged[^1] = previous with
-            {
-                Text = previous.Text + " " + segment.Text,
-                WordCount = previous.WordCount + segment.WordCount,
-            };
-        }
-        if (merged.Count > 1 && merged[0].WordCount < MinSegmentWords)
-        {
-            var first = merged[0];
-            var next = merged[1];
-            merged[1] = next with
-            {
-                Text = first.Text + " " + next.Text,
-                StartWordIndex = first.StartWordIndex,
-                WordCount = first.WordCount + next.WordCount,
-            };
-            merged.RemoveAt(0);
-        }
-        return merged;
+        double WordScore(int i, string lang) =>
+            evidence[i].GetValueOrDefault(lang) + (core.Contains(lang) ? CorePrior : 0);
     }
 }

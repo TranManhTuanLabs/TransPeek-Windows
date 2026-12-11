@@ -76,14 +76,66 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
-    public void ShortFirstSegment_MergesIntoNext()
+    public void StrongFirstWord_Switches()
     {
-        // A single English word first: it folds into the Vietnamese
-        // run after it instead of opening with a one-word switch.
-        var result = LanguageSegmenter.Segment("Hello xin chào các bạn.", "en");
-        Assert.Single(result.Segments);
-        Assert.Equal("vi", result.Segments[0].Language);
-        Assert.Equal("Hello xin chào các bạn.", result.Segments[0].Text);
+        // Sequence-scored trial (2026-12-12): no blanket minimum
+        // segment — one strong English word switches on its own.
+        var result = LanguageSegmenter.Segment("Hello xin chào các bạn.", "en",
+            ["en", "vi"]);
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal("en", result.Segments[0].Language);
+        Assert.Equal("vi", result.Segments[1].Language);
+    }
+
+    [Fact]
+    public void OpenSettingsInApp_IsOneEnglishRun()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Bạn hãy open settings in app rồi chọn nhé.", "vi", ["en", "vi"]);
+        Assert.Contains(result.Segments,
+            s => s.Language == "en" && s.Text == "open settings in app");
+    }
+
+    [Fact]
+    public void DieCasting_EnglishButLoneDieInherits()
+    {
+        var run = LanguageSegmenter.Segment(
+            "Quy trình die casting rất phổ biến.", "vi", ["en", "vi", "de", "nl"]);
+        Assert.Contains(run.Segments, s => s.Language == "en");
+        var lone = LanguageSegmenter.Segment(
+            "Cái die này dùng để dập khuôn nhé.", "vi", ["en", "vi", "de", "nl"]);
+        Assert.DoesNotContain(lone.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void HayTra_FollowVietnameseContext()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Bài này hay lắm, tra từ điển đi bạn.", "vi", ["en", "vi", "es"]);
+        Assert.DoesNotContain(result.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void MatchAtSentenceStart_FollowsNeighbours()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Match này hay lắm các bạn ơi.", "vi", ["en", "vi"]);
+        Assert.DoesNotContain(result.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void ExtraLanguage_NeedsClearRun()
+    {
+        // French is extra (installed voice only): a clear run
+        // switches, one shared short word does not.
+        var run = LanguageSegmenter.Segment(
+            "Xin chào bonjour merci beaucoup các bạn.", "vi",
+            ["en", "vi", "fr"], ["en", "vi"]);
+        Assert.Contains(run.Segments, s => s.Language == "fr");
+        var lone = LanguageSegmenter.Segment(
+            "Cái le này là gì vậy bạn.", "vi",
+            ["en", "vi", "fr"], ["en", "vi"]);
+        Assert.DoesNotContain(lone.Segments, s => s.Language == "fr");
     }
 
     [Fact]
