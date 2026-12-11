@@ -262,10 +262,16 @@ public static class LanguageDetector
             var lower = stripped.ToLowerInvariant();
             if (lower.Any(c => c is 'f' or 'j' or 'w' or 'z'))
                 value += 1;
-            if (lower.EndsWith("ing") || lower.EndsWith("ed")
+            var suffix = lower.EndsWith("ing") || lower.EndsWith("ed")
                 || lower.EndsWith("tion") || lower.EndsWith("ly")
-                || lower.EndsWith("ness") || lower.EndsWith("ment"))
+                || lower.EndsWith("ness") || lower.EndsWith("ment");
+            if (suffix)
                 value += 2;
+            // A capitalised unknown word without an English suffix
+            // is probably a name — cap its evidence so neighbours
+            // decide ("Xyzabc xin chào..." stays Vietnamese).
+            if (char.IsUpper(stripped[0]) && !suffix)
+                value = Math.Min(value, 1.0);
             Add("en", value);
         }
         return scores;
@@ -352,7 +358,7 @@ public static class LanguageDetector
     // Common Vietnamese words written without diacritics — never
     // weak-English evidence.
     private static readonly HashSet<string> UndiacritizedVietnamese = Words(
-        "quy quoc quang quanh quyet quyen trong khong duoc nguoi viec hom nay minh ban cung nhu theo tren duoi truoc sau khi thi ma cua cho voi den vao len xuong lam noi nghe doc viet hoc biet muon can phai nen hay rat qua nua roi dang chua van con moi cac nhung mot hai bon nam bay tam chin muoi xin chao cam on the nao gi dau sao vay nhe day kia ay nay do kia chung ta ho anh chi em ong ba co chu bac");
+        "nhanh nhieu nho nhan nhin quy quoc quang quanh quyet quyen trong khong duoc nguoi viec hom nay minh ban cung nhu theo tren duoi truoc sau khi thi ma cua cho voi den vao len xuong lam noi nghe doc viet hoc biet muon can phai nen hay rat qua nua roi dang chua van con moi cac nhung mot hai bon nam bay tam chin muoi xin chao cam on the nao gi dau sao vay nhe day kia ay nay do kia chung ta ho anh chi em ong ba co chu bac");
 
     // Build a case-insensitive word set from a space-separated list.
     private static HashSet<string> Words(string list) =>
