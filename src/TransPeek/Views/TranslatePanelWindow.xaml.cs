@@ -25,6 +25,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Shapes;
 using TransPeek.Assets;
 using TransPeek.Core.Dictionary;
 using TransPeek.Core.Settings;
@@ -1916,6 +1917,13 @@ public sealed partial class TranslatePanelWindow : Window, ITranslatePanel
     {
         _pinned = pinned;
         PinButton.IsChecked = pinned;
+        // Pin icon: white on the checked (accent) background, theme
+        // secondary color otherwise (ClearValue restores the XAML
+        // ThemeResource fill).
+        if (pinned)
+            PinIconPath.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
+        else
+            PinIconPath.ClearValue(Shape.FillProperty);
         ToolTipService.SetToolTip(PinButton, pinned
             ? "Unpin panel"
             : "Pin panel (keep it visible)");
