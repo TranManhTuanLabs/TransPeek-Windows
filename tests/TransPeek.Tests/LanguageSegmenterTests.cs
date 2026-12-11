@@ -125,6 +125,49 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
+    public void ShortEnglishWordInsideVietnamese_StaysVietnamese()
+    {
+        // "in" is a common English word but also Vietnamese (print):
+        // alone inside Vietnamese it must not switch the voice
+        // (short-word rule, mac parity).
+        var result = LanguageSegmenter.Segment("Máy in mới rất nhanh.", "vi");
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void ShortEnglishRun_SwitchesToEnglish()
+    {
+        // Two short English words in a row are real English.
+        var result = LanguageSegmenter.Segment("Xin chào các bạn the cat đang ngủ.", "vi");
+        Assert.Equal(3, result.Segments.Count);
+        Assert.Equal("vi", result.Segments[0].Language);
+        Assert.Equal("en", result.Segments[1].Language);
+        Assert.Equal("the cat", result.Segments[1].Text);
+        Assert.Equal("vi", result.Segments[2].Language);
+    }
+
+    [Fact]
+    public void AllowedLanguages_ConstrainSwitching()
+    {
+        // Vietnamese not chosen: Vietnamese words never switch the
+        // voice away from English.
+        var result = LanguageSegmenter.Segment(
+            "Hello world xin chào các bạn.", "en", ["en"]);
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void AllowedLanguages_Empty_MeansNoSwitching()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Hello world xin chào các bạn.", "vi", []);
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+    }
+
+    [Fact]
     public void Tokenization_MatchesTokenIndexMap()
     {
         // The segmenter's word list and the sentence map's word list

@@ -5,8 +5,11 @@
 // V1 classifier (approved plan): Vietnamese diacritics → vi, a
 // common-English-words list → en, everything else inherits the
 // neighbouring language — never guessed on its own (names and short
-// words without diacritics, like "con"/"tra"/"bro", are ambiguous;
-// the mac short-word lookahead is a separate, unimplemented item).
+// words without diacritics, like "con"/"tra"/"bro", are ambiguous).
+// Short-word rule (mac parity, Manh 2026-12-12): a common English
+// word of 3 letters or fewer is weak evidence — it only counts as
+// English in a run of 2+ weak words or next to a strong English
+// word; alone inside Vietnamese it keeps the Vietnamese voice.
 
 namespace TransPeek.Core.ContinuousListen;
 
@@ -37,6 +40,11 @@ public static class LanguageSegmenter
     // into its neighbour instead of costing a voice switch for one
     // word. Tunable; the value is a judgement call, not a measurement.
     private const int MinSegmentWords = 2;
+
+    // Marker for a short common English word (weak evidence, see the
+    // short-word rule in the file header). Never a real language
+    // code — resolved to "en" or null before inheritance runs.
+    private const string WeakEnglish = "?en";
 
     // Vietnamese diacritics — base letters + every tone-marked form,
     // including the combined marks (circumflex/breve/horn + tone:
@@ -89,18 +97,38 @@ public static class LanguageSegmenter
 
     // Split text into language segments. A text in one language is a
     // single segment (the whole paragraph) — identical behaviour to
-    // the pre-step-2 chain. Empty text has no segments.
-    public static Segmentation Segment(string? text, string defaultLanguage)
+    // the pre-step-2 chain. Empty text has no segments. When
+    // allowedLanguages is given (the listening-languages setting),
+    // only those languages may switch the voice; anything else is
+    // treated as unknown and inherits. An empty allowed list means
+    // no switching at all — one segment in the default language.
+    public static Segmentation Segment(
+        string? text, string defaultLanguage, IReadOnlyList<string>? allowedLanguages = null)
     {
         var tokens = TextTokenizer.Tokenize(text);
         var words = tokens.Select(t => t.Text).ToList();
         if (words.Count == 0)
             return new Segmentation(words, []);
+        if (allowedLanguages is { Count: > 0 } && !allowedLanguages.Contains(defaultLanguage))
+            defaultLanguage = allowedLanguages[0];
         // First pass: confident classification per word (null =
-        // unknown / neutral — numbers, punctuation-only, ambiguous).
+        // unknown / neutral — numbers, punctuation-only, ambiguous;
+        // WeakEnglish = a short common English word, weak evidence).
         var languages = new string?[words.Count];
         for (var i = 0; i < words.Count; i++)
             languages[i] = ClassifyWord(words[i]);
+        // Listening-languages constraint: a confident language the
+        // user did not choose never switches the voice.
+        if (allowedLanguages is not null)
+        {
+            for (var i = 0; i < words.Count; i++)
+            {
+                if (languages[i] is not null and not WeakEnglish
+                    && !allowedLanguages.Contains(languages[i]!))
+                    languages[i] = null;
+            }
+        }
+        ResolveWeakEnglish(languages, allowedLanguages);
         // Second pass: an unknown word takes the next word's language
         // (the voice about to speak — the segmenter sees the whole
         // paragraph, so an unknown word at a language boundary reads
@@ -133,8 +161,10 @@ public static class LanguageSegmenter
     }
 
     // A confident word: Vietnamese diacritics → vi; a common English
-    // word → en. Anything else (digits, punctuation-only, a word in
-    // neither set) is null — resolved by its neighbours, not guessed.
+    // word of 4+ letters → en; a common English word of 3 or fewer
+    // letters → weak (short-word rule). Anything else (digits,
+    // punctuation-only, a word in neither set) is null — resolved by
+    // its neighbours, not guessed.
     private static string? ClassifyWord(string word)
     {
         var stripped = word.Trim().TrimStart('\'', '"', '(', '[', '{').TrimEnd('\'', '"', ')', ']', '}', '.', ',', ';', ':', '!', '?');
@@ -148,8 +178,35 @@ public static class LanguageSegmenter
         if (stripped.All(char.IsDigit))
             return null;
         if (CommonEnglishWords.Contains(stripped))
-            return "en";
+            return stripped.Length <= 3 ? WeakEnglish : "en";
         return null;
+    }
+
+    // Short-word rule: a weak English word counts as English only in
+    // a run of 2+ weak words ("the cat") or next to a strong English
+    // word ("I have"); alone inside Vietnamese ("máy in mới") it is
+    // not evidence — it inherits like an unknown word.
+    private static void ResolveWeakEnglish(string?[] languages, IReadOnlyList<string>? allowedLanguages)
+    {
+        var englishAllowed = allowedLanguages is null || allowedLanguages.Contains("en");
+        var i = 0;
+        while (i < languages.Length)
+        {
+            if (languages[i] != WeakEnglish)
+            {
+                i++;
+                continue;
+            }
+            var start = i;
+            while (i < languages.Length && languages[i] == WeakEnglish)
+                i++;
+            var runLength = i - start;
+            var nextToStrong = (start > 0 && languages[start - 1] == "en")
+                || (i < languages.Length && languages[i] == "en");
+            var resolved = englishAllowed && (runLength >= 2 || nextToStrong) ? "en" : null;
+            for (var j = start; j < i; j++)
+                languages[j] = resolved;
+        }
     }
 
     // The nearest resolved language before index i (null when none).
