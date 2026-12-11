@@ -968,22 +968,10 @@ public sealed partial class App : Application
         // new session.
         if (allowToggle && _iconSpeech.IsSpeaking && string.Equals(_floatSessionText, text, StringComparison.Ordinal))
         {
-            if (_iconSpeech.IsPaused)
-            {
-                _iconSpeech.Resume();
-                // Same-text toggle resumes the voice, so the highlight
-                // timer resumes too — otherwise the flag stays stuck
-                // paused and the highlight freezes (Manh 2026-12-11).
-                _onPageSpike?.ResumeHighlight();
-            }
-            else
-            {
-                _iconSpeech.Pause();
-                // Same-text toggle pauses the voice, so the highlight
-                // freezes where the voice stopped.
-                _onPageSpike?.PauseHighlight();
-            }
-            _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+            // Same text toggles pause/resume through the one shared
+            // helper, so the voice, highlight and indicator move
+            // together (Manh 2026-12-11).
+            SetListenPaused(!_iconSpeech.IsPaused);
             return;
         }
         // A different text (or no session): stop any other session
@@ -1018,6 +1006,10 @@ public sealed partial class App : Application
         // A new listen means the voice is playing, so clear any
         // pause flag stuck from an earlier session — otherwise its
         // highlight timer stays frozen at word 0 (Manh 2026-12-11).
+        // Kept as a direct call, not SetListenPaused(false): this is
+        // a fresh listen, not resuming a paused voice (the old one
+        // was stopped above), and the indicator is shown later with
+        // paused: false.
         _onPageSpike?.ResumeHighlight();
         _floatSessionText = text;
         // Esc stops this session (Manh 2026-11-30): record the app
@@ -1066,25 +1058,33 @@ public sealed partial class App : Application
     /// resume (while paused) the float-icon TTS session. The
     /// indicator is the only pause/resume control for the float
     /// path — the float icon itself never shows playback state.</summary>
+    // One place that owns the float listen's pause state: the voice,
+    // the highlight timer and the indicator always move together, so
+    // no caller can pause one and forget the other (Manh 2026-12-11).
+    private void SetListenPaused(bool paused)
+    {
+        if (_iconSpeech is null)
+            return;
+        if (paused)
+        {
+            _iconSpeech.Pause();
+            _onPageSpike?.PauseHighlight();
+        }
+        else
+        {
+            _iconSpeech.Resume();
+            _onPageSpike?.ResumeHighlight();
+        }
+        _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+    }
+
     private void OnSpeakerIndicatorToggleRequested()
     {
         if (_iconSpeech is null || !_iconSpeech.IsSpeaking)
             return;
-        if (_iconSpeech.IsPaused)
-        {
-            _iconSpeech.Resume();
-            // Bước 2: the highlight timer resumes from the frozen
-            // pointer, in step with the voice.
-            _onPageSpike?.ResumeHighlight();
-        }
-        else
-        {
-            _iconSpeech.Pause();
-            // Bước 2: the highlight timer freezes where the voice
-            // stopped (pause keeps the highlight).
-            _onPageSpike?.PauseHighlight();
-        }
-        _speakerIndicator?.SetPaused(_iconSpeech.IsPaused);
+        // Toggle through the one shared helper — the voice, the
+        // highlight timer and the indicator move together.
+        SetListenPaused(!_iconSpeech.IsPaused);
     }
 
     /// <summary>Stop the float-icon TTS session (a no-op when none is
