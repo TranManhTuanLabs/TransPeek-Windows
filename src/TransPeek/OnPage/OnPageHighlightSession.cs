@@ -97,8 +97,10 @@ public sealed class OnPageHighlightSession
     // Start following a paragraph: build its sentence map, align the
     // probe words to the spoken words, reset the pointer to word 0,
     // and draw the first sentence at once (no flash of the spike's
-    // static drawing before the first tick).
-    public void Start(string spokenText, WordProbeResult probe)
+    // static drawing before the first tick). `paused` is the spike's
+    // pause flag at start time — logged, so the next log round can
+    // tell a session that began paused from one that froze later.
+    public void Start(string spokenText, WordProbeResult probe, bool paused)
     {
         _map = RsvpEngine.BuildTokenMap(spokenText, App.Settings.RsvpWpm, 1);
         _probe = probe;
@@ -134,7 +136,7 @@ public sealed class OnPageHighlightSession
         // "highlight chạy vượt trước word đang đọc").
         _currentWpm = 0;
         RefreshInterval();
-        OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords}");
+        OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
         _timer.Start();
         // Timer witness (this round): proves Start() actually left
         // the timer running — the #361 log showed IsRunning false

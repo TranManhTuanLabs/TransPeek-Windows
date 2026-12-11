@@ -258,6 +258,9 @@ public sealed class OnPageSpike
         // The highlight timer stops with the session — a stray tick
         // must never draw over the next session.
         _session?.Stop();
+        // Pause state ends with the session, or it leaks into the
+        // next listen and freezes its highlight at word 0.
+        _highlightPaused = false;
         _hasPendingBoundary = false;
         _uiQueue?.TryEnqueue(() => _overlay?.HideOverlay());
     }
@@ -283,6 +286,10 @@ public sealed class OnPageSpike
     // there is no session yet — remember it, same as the boundary.
     public void PauseHighlight()
     {
+        // Log only a real transition, so the next log round can
+        // tell a stuck flag from a fresh pause.
+        if (!_highlightPaused)
+            OnPageSpikeLog.AppendLine("[Spike] highlight paused");
         _highlightPaused = true;
         _session?.Pause();
     }
@@ -290,6 +297,8 @@ public sealed class OnPageSpike
     // The voice resumed: the timer picks up from the frozen pointer.
     public void ResumeHighlight()
     {
+        if (_highlightPaused)
+            OnPageSpikeLog.AppendLine("[Spike] highlight resumed");
         _highlightPaused = false;
         _session?.Resume();
     }
@@ -312,7 +321,7 @@ public sealed class OnPageSpike
                 _hasPendingBoundary = false;
                 _session.SetSegmentBoundary(_pendingBoundaryStart, _pendingBoundaryEnd);
             }
-            _session.Start(spokenText, result);
+            _session.Start(spokenText, result, _highlightPaused);
             if (_highlightPaused)
                 _session.Pause();
             // Keep the paragraph's range for the scroll re-show, plus

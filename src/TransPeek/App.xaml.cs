@@ -1004,6 +1004,10 @@ public sealed partial class App : Application
             _onPageSpike?.Hide();
             return;
         }
+        // A new listen means the voice is playing, so clear any
+        // pause flag stuck from an earlier session — otherwise its
+        // highlight timer stays frozen at word 0 (Manh 2026-12-11).
+        _onPageSpike?.ResumeHighlight();
         _floatSessionText = text;
         // Esc stops this session (Manh 2026-11-30): record the app
         // being read — the foreground app right now (the float icon
