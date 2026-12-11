@@ -296,10 +296,11 @@ public sealed class OnPageHighlightSession
         => (int)Math.Round(BaseWpmAtSpeechRate1 * Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0));
 
     // Re-read the speech rate into the timer interval. Called at
-    // Start and at every segment boundary, so a speed change
-    // mid-session (the Speed slider) takes effect at the next
-    // segment, never mid-segment. Logs only a real change after
-    // Start (Start logs its own line with the word count).
+    // Start, at every segment boundary, and on every tick, so a
+    // speed change mid-session (the Speed slider) takes effect at
+    // the next tick instead of waiting for the next segment. Logs
+    // only a real change after Start (Start logs its own line with
+    // the word count).
     private void RefreshInterval()
     {
         var wpm = SpeechWpm();
@@ -316,8 +317,8 @@ public sealed class OnPageHighlightSession
     {
         _segmentEnd = endWordExclusive;
         _waitingAtEnd = false;
-        // A speed change mid-session takes effect at the next
-        // segment boundary (see RefreshInterval).
+        // RefreshInterval also runs on every tick now, so a
+        // mid-session speed change no longer waits for this boundary.
         RefreshInterval();
         if (_map is null)
             return;
@@ -354,6 +355,10 @@ public sealed class OnPageHighlightSession
         {
             if (!_started || _map is null)
                 return;
+            // A speed change applies at the next tick (not the next
+            // segment): re-read the rate so the timer pace follows
+            // the voice immediately after the user moves the slider.
+            RefreshInterval();
             // First tick (this round): proves the queue timer actually
             // fires — the old DispatcherTimer never did (log #361).
             if (!_firstTickLogged)
