@@ -12,6 +12,20 @@ nothing is removed, only superseded (note the date).
   (packaging pain), Tauri (lightest but Rust+JS to maintain and
   weaker panel/accessibility). WPF + C# is the fallback if WinUI 3
   blocks packaging.
+- **No Rust rewrite, no Rust core (Manh, 2026-12-12):** the two strongest
+  reasons, recorded so this is not re-litigated: (1) the bridge libraries
+  Rust would need for the OS APIs this app lives on (UI Automation,
+  Windows.Media.Ocr, SpeechSynthesis; macOS Accessibility, Vision OCR,
+  AVSpeechSynthesizer) are incomplete, stale, or unmaintained — when
+  Microsoft or Apple updates an API, the bridge breaks with it, and this
+  app would own the repair; (2) C# calling Microsoft APIs (and Swift
+  calling Apple APIs on mac) is the official path, with full
+  documentation and errors that are easy to look up, while routing
+  through Rust only adds a fragile layer in the middle. Even a hybrid
+  Rust core (pure logic only, native UI + OS calls) still adds an FFI
+  bridge to maintain, and the heavy part of TransPeek is OS integration,
+  not shared computation. Revisit only if the shared pure logic grows
+  large and the two native implementations start diverging badly.
 - **Windows App SDK 1.8.x, not 2.x** (2026-11-08): 2.x exists (2.6.5,
   Nov 2 2026) but refactors packaging (metapackage). Upgrade is a
   deliberate follow-up, not a silent bump.
