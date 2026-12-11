@@ -44,3 +44,13 @@ CHECKLIST TEST (Manh test ở cty): (a) tái hiện lỗi — nghe ở tốc đ�
 Manh chỉ: bảng chọn màu mở ra từ nút ô màu (color well) cạnh nút Reset ở mỗi hàng Highlight colors — tức flyout của BuildColorPickerFlyout trong TtsPage.xaml.cs, KHÔNG thêm ô text mới ở hàng (nhãn hex ở hàng vẫn chỉ hiển thị).
 
 SỬA: IsHexInputVisible = false → true (giữ nguyên IsColorChannelTextInputVisible = false, IsAlphaTextInputVisible = false, IsAlphaEnabled = false). Ô hex hiện trong bảng chọn màu, gõ hoặc paste #RRGGBB vào là màu đổi theo (đi qua ColorChanged sẵn có + lưu khi flyout đóng như kéo chọn màu); hex sai thì picker native tự không nhận. Spec HIGHLIGHT_COLORS_UX_SPEC.md cập nhật lại 2 dòng từng chốt "không gõ hex": §1 (preset) + §3 (Hex chỉ hiển thị) — ghi rõ ô hex nằm trong picker, nhãn hex ở hàng vẫn chỉ hiển thị. Lưu ý: spec này toàn tiếng Việt, dòng cập nhật viết tiếng Anh theo yêu cầu — nếu muốn đồng nhất thì chuyển cả spec sang tiếng Anh ở đợt riêng.
+
+## BỊT LỖ CỜ PAUSE Ở NHÁNH TOGGLE CÙNG TEXT CỦA ICON FLOAT (11/12, Manh duyệt "Bịt luôn đường icon float"; Windows — TransPeek-Windows)
+
+LỖ: nhánh toggle cùng text trong StartClickToListenAsync (App.xaml.cs ~969) chỉ bật/tắt giọng + cập nhật chỉ thị rồi return sớm, KHÔNG chạm cờ pause của spike. Hậu quả: pause bằng chỉ thị loa (cờ bật) → hover ĐÚNG text đó → bấm icon nổi → giọng phát lại nhưng cờ pause vẫn bật → highlight đứng yên. (Bấm icon nổi trên text KHÁC thì nghe mới, #372 đã xóa cờ nên highlight chạy.)
+
+SỬA (App.xaml.cs, nhánh toggle cùng text): resume thì gọi _onPageSpike?.ResumeHighlight(), pause thì gọi _onPageSpike?.PauseHighlight(), đặt cùng chỗ cập nhật chỉ thị SetPaused để 2 trạng thái không lệch nhau nữa. GIỮ NGUYÊN: pause-trong-lúc-probe (ShowResult không xóa cờ mù), đường icon phụ (allowToggle:false) luôn nghe mới, ResumeHighlight() sau started==true của #372.
+
+ĐÃ RÀ: mọi chỗ khác gọi _iconSpeech.Pause()/Resume() — handler chỉ thị loa (App.xaml.cs ~1064/1071) đã đồng bộ cờ; Esc/dừng hẳn đi qua StopFloatSession() → _onPageSpike?.Hide() mà Hide() đã xóa cờ ở #372; SystemSpeechService.Pause() chỉ là cài đặt bên trong của _iconSpeech.Pause(); _wordPlayer.Pause() là đường Reader, không liên quan spike. Không còn chỗ nào lệch cờ.
+
+CHECKLIST TEST (Manh test ở cty): (a) pause bằng chỉ thị loa → hover ĐÚNG text đó → bấm icon nổi → giọng phát lại VÀ highlight chạy tiếp từ đúng từ đang dừng; (b) đang nghe → hover cùng text → bấm icon nổi để pause → giọng dừng VÀ highlight đứng yên đúng từ; (c) bấm icon nổi trên text KHÁC vẫn nghe mới từ đầu, highlight chạy; (d) pause/resume bằng chỉ thị loa vẫn đúng như bản #372.
