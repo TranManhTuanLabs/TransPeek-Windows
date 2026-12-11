@@ -680,10 +680,10 @@
     <value>The background of the cluster of sentences around the current one.</value>
   </data>
   <data name="Settings.Tts.HighlightParagraphInfo" xml:space="preserve">
-    <value>Highlights the paragraph containing the current sentence. A paragraph is detected by a blank line, a single line break, or an indented line. If the block has no paragraph break, the cluster is not shown — the block has its own Show toggle.</value>
+    <value>Highlights the paragraph containing the current sentence. A paragraph is detected by a blank line, a single line break, or an indented line. If the block has no paragraph break, the whole block is one paragraph and is highlighted as a whole.</value>
   </data>
   <data name="Settings.Tts.HighlightParagraphHowItWorks" xml:space="preserve">
-    <value>A cluster is the group of sentences around the current one: split by a blank line, a single line break, or an indented next sentence (a tab or 2+ spaces at its start; 1 space does not count). A block with no paragraph break has no cluster fill — use the block's Show toggle to fill the whole block.</value>
+    <value>A cluster is the group of sentences around the current one: split by a blank line, a single line break, or an indented next sentence (a tab or 2+ spaces at its start; 1 space does not count). A block with no paragraph break is a single cluster, so the whole block is highlighted. If the Paragraph and Block fills overlap too much, turn one of them off.</value>
   </data>
   <data name="Settings.Tts.HighlightBlockName" xml:space="preserve">
     <value>Block</value>

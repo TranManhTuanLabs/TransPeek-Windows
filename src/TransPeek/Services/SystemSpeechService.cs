@@ -162,8 +162,11 @@ public sealed class SystemSpeechService : IDisposable
             _player.Play();
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            // Log the failure: a swallowed throw here once killed a
+            // listen silently (company log #374) with no trace.
+            OnPageSpikeLog.AppendLine($"[SpeakGap] speak failed: {ex.GetType().Name}: {ex.Message}");
             _speaking = false;
             _paused = false;
             return false;

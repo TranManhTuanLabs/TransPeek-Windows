@@ -281,10 +281,10 @@ public sealed class AppSettings
     // fills 0.30, underline + vertical line solid — never stored, so
     // no opacity setting exists). A bad hex (only possible by editing
     // settings.json by hand) falls back to the layer's default when
-    // read. Shown flags default per spec, EXCEPT Block + Line: step 1
-    // already ships them ON (the block fill + vertical line are the
-    // step-1 drawing), so their defaults stay ON here — the spec
-    // says OFF, see TASK_QUEUE (branch feature/onpage-highlight).
+    // read. Spec defaults: Word + Underline ON only (mac parity).
+    // This branch temporarily defaults Paragraph ON for company
+    // testing (Manh 2026-12-12); before merging to main, reset all
+    // Shown defaults to spec — Line + Block OFF too (see TASK_QUEUE).
     public string HighlightUnderlineHex { get; set; } = "#5666F0";
     public string HighlightLineHex { get; set; } = "#8CBFFF";
     public string HighlightWordHex { get; set; } = "#5666F0";
@@ -295,7 +295,7 @@ public sealed class AppSettings
     public bool HighlightLineShown { get; set; } = true;
     public bool HighlightWordShown { get; set; } = true;
     public bool HighlightSentenceShown { get; set; } = false;
-    public bool HighlightParagraphShown { get; set; } = false;
+    public bool HighlightParagraphShown { get; set; } = true;
     public bool HighlightBlockShown { get; set; } = true;
     /// <summary>Which unit the vertical bar follows: "Sentence"
     /// (default), "Paragraph" (its cluster) or "Block".</summary>

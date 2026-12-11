@@ -517,11 +517,12 @@ public sealed class OnPageHighlightSession
     }
 
     // The cluster holding a sentence (physical px): the union of its
-    // sentences' frames. Empty when the paragraph has a single
-    // cluster (the block fill covers it) or when no frame exists.
+    // sentences' frames. Always painted, even when the block is a
+    // single cluster (direction A, mac parity — Manh 2026-12-12);
+    // empty only when no frame exists.
     private Rectangle ClusterRectFor(TokenRange sentence)
     {
-        if (_clusters is null || _clusters.Count <= 1)
+        if (_clusters is null)
             return Rectangle.Empty;
         foreach (var cluster in _clusters)
         {

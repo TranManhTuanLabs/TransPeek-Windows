@@ -64,7 +64,7 @@ hành vi, không phải mặc định của lớp).
 | Vertical line | Vạch 1.75 pt đặc ở mép trái block (trong dải 8 pt bên cạnh chữ); dài theo đơn vị chọn ở §4 | `#8CBFFF` (xanh dương nhạt) | 1.0 (đặc) | Tắt |
 | Word | Tô nền từ đang nói | `#5666F0` (chàm Speechify) | 0.30 | Bật |
 | Sentence | Tô nền câu đang đọc | `#ABB3FE` (tím nhạt Speechify) | 0.30 | Tắt |
-| Paragraph (cụm) | Tô nền đoạn quanh câu đang đọc — nhóm câu không có ranh giới đoạn giữa chúng (dòng trống, 1 lần xuống dòng, hoặc câu sau thụt đầu dòng). Block không có ranh giới thì KHÔNG có fill cụm (đoạn duy nhất đó CHÍNH LÀ cả block) | `#FFC2D1` (hồng nhạt) | 0.30 | Tắt |
+| Paragraph (cụm) | Tô nền đoạn quanh câu đang đọc — nhóm câu không có ranh giới đoạn giữa chúng (dòng trống, 1 lần xuống dòng, hoặc câu sau thụt đầu dòng). Block không có ranh giới thì cụm duy nhất là cả block và vẫn tô (hướng A — Manh chốt 2026-12-12, giống mac; trùng màu với Block thì user tự tắt 1 lớp) | `#FFC2D1` (hồng nhạt) | 0.30 | Tắt |
 | Block | Tô nền cả block đang đọc | `#BFF2B3` (xanh lá nhạt) | 0.30 | Tắt |
 
 **Mặc định chỉ bật từ + gạch chân** — Manh muốn lần đầu hiện ít nhất,
@@ -107,12 +107,12 @@ che nhau; vạch và gạch chân đặc nên đọc rõ trên cùng.
 - Paragraph: "Highlights the paragraph containing the current
   sentence. A paragraph is detected by a blank line, a single line
   break, or an indented line. If the block has no paragraph break,
-  the cluster is not shown — the block has its own Show toggle."
+  the whole block is one paragraph and is highlighted as a whole."
   Thêm mục "How it works": cụm là đoạn chứa câu đang đọc (dòng trống,
   1 lần xuống dòng, hoặc dòng thụt đầu dòng — thụt đầu dòng nghĩa là
   tab hoặc 2+ khoảng trắng ở đầu câu sau; 1 khoảng trắng không tính);
-  block không có ranh giới đoạn thì không có fill cụm — dùng Toggle
-  Show của block để tô cả block (xem §3).
+  block không có ranh giới đoạn thì là 1 cụm duy nhất, tô cả block;
+  Paragraph và Block chồng màu quá thì tắt 1 lớp (xem §3).
 - Block: "Highlights the whole text block being read. It is always
   available when a block is detected."
 
@@ -148,9 +148,12 @@ che nhau; vạch và gạch chân đặc nên đọc rõ trên cùng.
   đầu dòng (tab hoặc 2+ khoảng trắng ở đầu câu; 1 khoảng trắng không
   tính). CRLF tính là 1 lần xuống dòng. Quy tắc này đã kiểm chứng bằng
   mô phỏng 9 trường hợp bên mac (xem spec mac §4).
-- **Cụm không fallback về cả block.** Block không có ranh giới đoạn thì
-  không vẽ fill cụm — đoạn duy nhất đó chính là cả block, dùng Toggle
-  Show của block để tô.
+- **Cụm luôn tô, kể cả khi block chỉ có 1 cụm** (hướng A — Manh chốt
+  2026-12-12, giống mac). Block không có ranh giới đoạn thì cụm duy
+  nhất chính là cả block và vẫn vẽ fill cụm; nếu chồng màu với fill
+  Block thì user tự tắt 1 trong 2 lớp. (Trước đây spec ghi không vẽ
+  fill cụm khi 1 cụm — Manh test bản #377 thấy bật Paragraph không
+  hiện gì nên đổi.)
 - **Pause giữ highlight ở từ dừng; hết unit thì gỡ highlight; tắt loa
   (speaker OFF) thì không highlight** — xem
   `../../FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md` §2.
