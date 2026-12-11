@@ -98,6 +98,23 @@ public sealed class SystemSpeechService : IDisposable
     public static List<string> ListeningCandidates() =>
         App.Settings.EffectiveListeningLanguages(InstalledVoiceLanguages);
 
+    // Auto-switch diagnostic (Manh 2026-12-12): one line per spoken
+    // paragraph/phrase — candidate set, default language, and the
+    // segments chosen, so a skipped switch is visible in the log
+    // instead of guessed from listening.
+    public static void LogAutoSwitch(
+        IReadOnlyList<string> candidates, string defaultLanguage,
+        IReadOnlyList<LanguageSegment> segments)
+    {
+        var parts = segments.Select(segment =>
+            $"{segment.Language}({segment.WordCount}):\"{Preview(segment.Text)}\"");
+        OnPageSpikeLog.AppendLine(
+            $"[AutoSwitch] candidates={string.Join(",", candidates)} default={defaultLanguage} segments: {string.Join(" | ", parts)}");
+
+        static string Preview(string text) =>
+            text.Length <= 40 ? text : text[..40] + "…";
+    }
+
     /// <summary>Guess the language of a text when the source language
     /// is "auto" and no provider has detected it yet (the float icon
     /// speaks the selection without translating first). The general

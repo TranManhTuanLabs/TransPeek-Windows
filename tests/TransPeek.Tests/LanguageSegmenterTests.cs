@@ -197,6 +197,18 @@ public sealed class LanguageSegmenterTests
     }
 
     [Fact]
+    public void SharedWordsInEnglishRun_StillSwitch()
+    {
+        // With many candidate languages (installed voices), shared
+        // words like "in" must not make English invisible: in a run
+        // they count as weak English and resolve.
+        var result = LanguageSegmenter.Segment(
+            "Xin chào các bạn in the house and the water đang chảy.", "vi",
+            ["vi", "en", "de", "fr", "nl"]);
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
     public void DetectDominant_PicksStrongWordMajority()
     {
         Assert.Equal("fr", LanguageDetector.DetectDominant(
