@@ -24,30 +24,37 @@ public sealed class ContinuousListenChainTests
     [Fact]
     public void ProbePoints_At100Percent_MatchMacOffsetsInPixels()
     {
-        // Mac's [4, 24, 48, 80]pt at 96 DPI (100%) = [5, 32, 64, 107]px
-        // below the paragraph's bottom edge, just inside its left edge
-        // (log 274: the centre misses ragged text, the left edge is
-        // where the lines below start).
+        // Densified ladder (this round): [4, 12, 24, 40, 56, 80]pt at
+        // 96 DPI (100%) = [5, 16, 32, 53, 75, 107]px below the
+        // paragraph's bottom edge, just inside its left edge (log 274:
+        // the centre misses ragged text, the left edge is where the
+        // lines below start). The near rungs are under a 30px line
+        // height so a Word bullet cannot fall between them (company
+        // log #349: the old [5, 32, 64, 107] ladder skipped bullets).
         var points = ContinuousListenChain.NextProbePoints(Para, dpiScale: 1.0);
-        Assert.Equal(4, points.Count);
+        Assert.Equal(6, points.Count);
         // Left X = 100 + 8 = 108; bottom = 200 + 60 = 260.
         Assert.Equal((108, 265), points[0]);
-        Assert.Equal((108, 292), points[1]);
-        Assert.Equal((108, 324), points[2]);
-        Assert.Equal((108, 367), points[3]);
+        Assert.Equal((108, 276), points[1]);
+        Assert.Equal((108, 292), points[2]);
+        Assert.Equal((108, 313), points[3]);
+        Assert.Equal((108, 335), points[4]);
+        Assert.Equal((108, 367), points[5]);
     }
 
     [Fact]
     public void ProbePoints_At150Percent_ScaleWithDpi()
     {
-        // 1.5x DPI: [4, 24, 48, 80]pt = [8, 48, 96, 160]px. The left
-        // inset stays 8 physical px (a few px inside the first
-        // character is enough at any scale).
+        // 1.5x DPI: [4, 12, 24, 40, 56, 80]pt = [8, 24, 48, 80, 112,
+        // 160]px. The left inset stays 8 physical px (a few px inside
+        // the first character is enough at any scale).
         var points = ContinuousListenChain.NextProbePoints(Para, dpiScale: 1.5);
         Assert.Equal((108, 268), points[0]);
-        Assert.Equal((108, 308), points[1]);
-        Assert.Equal((108, 356), points[2]);
-        Assert.Equal((108, 420), points[3]);
+        Assert.Equal((108, 284), points[1]);
+        Assert.Equal((108, 308), points[2]);
+        Assert.Equal((108, 340), points[3]);
+        Assert.Equal((108, 372), points[4]);
+        Assert.Equal((108, 420), points[5]);
     }
 
     [Fact]
@@ -59,9 +66,11 @@ public sealed class ContinuousListenChainTests
         var narrow = new Rectangle(100, 200, 10, 60);
         var points = ContinuousListenChain.NextProbePoints(narrow, dpiScale: 1.0);
         Assert.Equal((105, 265), points[0]);
-        Assert.Equal((105, 292), points[1]);
-        Assert.Equal((105, 324), points[2]);
-        Assert.Equal((105, 367), points[3]);
+        Assert.Equal((105, 276), points[1]);
+        Assert.Equal((105, 292), points[2]);
+        Assert.Equal((105, 313), points[3]);
+        Assert.Equal((105, 335), points[4]);
+        Assert.Equal((105, 367), points[5]);
     }
 
     [Fact]
@@ -233,6 +242,52 @@ public sealed class ContinuousListenChainTests
         var chain = NewChain();
         Assert.Null(chain.AcceptCandidate(null));
         Assert.True(chain.IsActive);
+    }
+
+    [Fact]
+    public void AcceptCandidate_DegenerateRect_ReturnsNullAndKeepsCurrent()
+    {
+        // A 1x1 (or thinner) rect is not a paragraph — the chain once
+        // accepted a 1x1 rect and read from it (company log #349).
+        var chain = NewChain();
+        Assert.Null(chain.AcceptCandidate(new TextParagraph("Second paragraph.", new Rectangle(100, 280, 1, 1))));
+        Assert.Null(chain.AcceptCandidate(new TextParagraph("Second paragraph.", new Rectangle(100, 280, 0, 60))));
+        Assert.Null(chain.AcceptCandidate(new TextParagraph("Second paragraph.", new Rectangle(100, 280, 400, 1))));
+        Assert.Equal("First paragraph text.", chain.CurrentParagraph?.Text);
+        Assert.True(chain.IsActive);
+    }
+
+    [Fact]
+    public void UpdateCurrentRect_Active_ReplacesRectKeepsText()
+    {
+        // The chain probes below this rect for the next paragraph, so
+        // it must track where the paragraph IS now, not where it was
+        // when reading started (a scroll in between moves it).
+        var chain = NewChain();
+        var moved = new Rectangle(100, 500, 400, 60);
+        Assert.True(chain.UpdateCurrentRect(moved));
+        Assert.Equal("First paragraph text.", chain.CurrentParagraph?.Text);
+        Assert.Equal(moved, chain.CurrentParagraph?.Rect);
+        Assert.True(chain.IsActive);
+    }
+
+    [Fact]
+    public void UpdateCurrentRect_EmptyRect_KeepsOldRect()
+    {
+        // An empty rect means the paragraph is off-screen — the caller
+        // waits instead of probing a stale rect, so the old rect stays
+        // (it is never used for a point probe while empty).
+        var chain = NewChain();
+        Assert.False(chain.UpdateCurrentRect(Rectangle.Empty));
+        Assert.Equal(Para, chain.CurrentParagraph?.Rect);
+    }
+
+    [Fact]
+    public void UpdateCurrentRect_WhenIdle_NoChange()
+    {
+        var chain = new ContinuousListenChain();
+        Assert.False(chain.UpdateCurrentRect(new Rectangle(100, 500, 400, 60)));
+        Assert.Null(chain.CurrentParagraph);
     }
 
     [Fact]

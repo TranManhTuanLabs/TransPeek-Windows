@@ -25,18 +25,18 @@
             <TextBlock x:Uid="Settings.Tts.Preferences" Text="Preferences" FontWeight="SemiBold" Margin="0,8,0,0" />
             <ComboBox x:Name="EnglishAccentCombo" x:Uid="Settings.Tts.EnglishAccent" Header="English Accent"
                       SelectionChanged="OnEnglishAccentChanged" />
-            <ComboBox x:Name="SpeechRateCombo" x:Uid="Settings.Tts.SpeechRate" Header="Default Speech Rate"
-                      SelectionChanged="OnSpeechRateChanged">
-                <ComboBoxItem Content="0.5x" Tag="0.5" />
-                <ComboBoxItem Content="0.75x" Tag="0.75" />
-                <ComboBoxItem Content="1x" Tag="1" />
-                <ComboBoxItem Content="1.25x" Tag="1.25" />
-                <ComboBoxItem Content="1.5x" Tag="1.5" />
-                <ComboBoxItem Content="2x" Tag="2" />
-                <ComboBoxItem Content="2.5x" Tag="2.5" />
-                <ComboBoxItem Content="3x" Tag="3" />
-                <ComboBoxItem Content="4x" Tag="4" />
-            </ComboBox>
+            <!-- Default speech rate as a continuous slider (Manh
+                 2026-12-11: same slider as Read, 0.5-4 step 0.1, so
+                 any rate — e.g. 2.2x from Read — displays exactly;
+                 the old 9-step ComboBox could not show it). The
+                 range lives in code (OnNavigatedTo, Min→Max→Step):
+                 a fractional Minimum in markup makes RangeBase
+                 coerce Value during LoadComponent, firing
+                 ValueChanged before SpeechRateValueText exists —
+                 the TTS tab failed to open in #369 for this. -->
+            <Slider x:Name="SpeechRateSlider" x:Uid="Settings.Tts.SpeechRate" Header="Default Speech Rate"
+                    ValueChanged="OnSpeechRateChanged" />
+            <TextBlock x:Name="SpeechRateValueText" Text="1.3x" Foreground="Gray" FontSize="12" />
             <ToggleSwitch x:Name="AutoPlaySourceToggle" x:Uid="Settings.Tts.AutoPlaySource" Header="Auto-play source text"
                           OnContent="On" OffContent="Off"
                           Toggled="OnAutoPlaySourceToggled" />
@@ -85,6 +85,15 @@
                 <Button x:Name="PlayTestButton" x:Uid="Settings.Tts.PlayTest" Content="Play Test" Click="OnPlayTest" />
                 <Button x:Name="StopTestButton" x:Uid="Settings.Tts.StopTest" Content="Stop" Click="OnStopTest" />
             </StackPanel>
+
+            <!-- Highlight colors (on-page overlay, steps 1-5): the 6
+                 layers + Line follows + Hide while scrolling. The rows
+                 are built in code-behind (one builder for all 6 rows)
+                 into HighlightColorsPanel below. -->
+            <TextBlock x:Uid="Settings.Tts.HighlightColors" Text="Highlight colors" FontWeight="SemiBold" Margin="0,8,0,0" />
+            <TextBlock x:Uid="Settings.Tts.HighlightColorsNote" Text="Colors for the highlight shown over the text being read in other apps. Changes apply at once — no restart."
+                       FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
+            <StackPanel x:Name="HighlightColorsPanel" Spacing="8" />
         </StackPanel>
     </ScrollViewer>
 </Page>

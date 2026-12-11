@@ -15,9 +15,11 @@
 // NOT the default. Voice choice in Settings (a ComboBox over
 // AllVoices) is the next step after this works.
 
+using System.Diagnostics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Media.SpeechSynthesis;
+using TransPeek.OnPage;
 
 namespace TransPeek.Services;
 
@@ -29,6 +31,15 @@ public sealed class SystemSpeechService : IDisposable
     private bool _speaking;
     private bool _paused;
     private bool _disposed;
+    // Speak-gap probe (spike bước 0, on-page highlight): monotonic timestamp
+    // of the last natural end, SHARED by all instances — the float-icon
+    // service and the panel service are separate objects, and a per-instance
+    // baseline goes stale when the user alternates them (company log 09/12:
+    // gapMs=30646 for a manual click, measured from the icon service's own
+    // end 30s earlier while the panel service had ended 4.7s before). A gap
+    // is only logged for an automatic chain continuation, never for a manual
+    // start — the 09/12 log mixed hand clicks into gapMs (up to 63s).
+    private static long s_lastNaturalEndTicks;
 
     /// <summary>True while a playback session is active — playing or
     /// paused. Cleared on Stop or when the stream ends on its own.</summary>
@@ -53,6 +64,10 @@ public sealed class SystemSpeechService : IDisposable
         {
             _speaking = false;
             _paused = false;
+            // Natural end: mark it for the gap probe (the next chain
+            // continuation logs the milliseconds between this end and its start).
+            s_lastNaturalEndTicks = Stopwatch.GetTimestamp();
+            OnPageSpikeLog.AppendLine("[SpeakGap] ended");
             SpeechEnded?.Invoke(this, EventArgs.Empty);
         };
         _player.MediaFailed += (_, _) =>
@@ -80,7 +95,7 @@ public sealed class SystemSpeechService : IDisposable
     {
         foreach (var ch in text)
         {
-            if ("ăâêôơưđĂÂÊÔƠƯĐàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵÀÁẢÃẠÈÉẺẼẸÌÍỈĨỊÒÓỎÕỌÙÚỦŨỤỲÝỶỸỴ".Contains(ch))
+            if ("ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ".Contains(ch))
                 return "vi";
         }
         return "en";
@@ -91,8 +106,16 @@ public sealed class SystemSpeechService : IDisposable
     /// "zh-Hans", or "auto" for the default voice). Returns false
     /// when there is nothing to speak, no voice is installed, or
     /// synthesis failed. A call while a session is active stops that
-    /// session first, so a new play always starts from the top.</summary>
-    public async Task<bool> SpeakAsync(string text, string languageCode)
+    /// session first, so a new play always starts from the top.
+    /// <paramref name="isChainContinuation"/> is true only for the
+    /// continuous-listen chain's automatic next paragraph (App's chain
+    /// speak callback) — only then is the silence since the last natural
+    /// end logged as gapMs; a manual start logs no gap.
+    /// <paramref name="isSegmentContinuation"/> is the same for a
+    /// later language segment of the same paragraph (bước 2) — the
+    /// silence between two segments of one paragraph, logged as a
+    /// segment continuation instead of a chain one.</summary>
+    public async Task<bool> SpeakAsync(string text, string languageCode, bool isChainContinuation = false, bool isSegmentContinuation = false)
     {
         if (_disposed || string.IsNullOrWhiteSpace(text))
             return false;
@@ -102,13 +125,28 @@ public sealed class SystemSpeechService : IDisposable
         Stop();
         try
         {
+            // Gap probe: only an automatic chain continuation measures the
+            // silence after the last natural end. Consume the baseline
+            // once — one end measures one continuation, never a later one.
+            var now = Stopwatch.GetTimestamp();
+            if ((isChainContinuation || isSegmentContinuation) && s_lastNaturalEndTicks != 0)
+            {
+                var gapMs = (now - s_lastNaturalEndTicks) * 1000.0 / Stopwatch.Frequency;
+                OnPageSpikeLog.AppendLine($"[SpeakGap] gapMs={gapMs:F0} ({(isChainContinuation ? "chain" : "segment")} continuation)");
+                s_lastNaturalEndTicks = 0;
+            }
             // Rate from Settings (the TTS Speech tab, Default Speech
             // Rate, and the voice panel's Speed slider — same key).
             // SpeechSynthesizer takes 0.5 - 6.0; the setting is
             // clamped to the 0.5 - 4.0 the UI offers (the voice panel
             // offers 0.6x-4x, Settings → TTS 0.5x-4x; 4x is the
-            // mac-parity cap).
-            _synth.Options.SpeakingRate = Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0);
+            // mac-parity cap). Computed before the log line so the
+            // speed is in the log (Manh 2026-12-11: the log must say
+            // which speed the test ran at — gapMs means nothing
+            // without it).
+            var speechRate = Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0);
+            OnPageSpikeLog.AppendLine($"[SpeakGap] start len={text.Length} lang={languageCode} rate={speechRate:F1} {(isChainContinuation ? "chain" : isSegmentContinuation ? "segment" : "manual")}");
+            _synth.Options.SpeakingRate = speechRate;
             // Always set the voice explicitly (matched voice, else
             // the system default) — otherwise the voice from a
             // previous SpeakAsync would stick to the next language.

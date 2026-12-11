@@ -32,7 +32,17 @@ public sealed partial class CompactReadingView : UserControl
     // updated in RenderSlide (Word layer, spec §8). Same view serves
     // the Rest window and the Lite panel tab.
     private readonly TextHighlighter _wordHighlighter = WordHighlight.Create();
-    private bool _loading;
+    // Guards the control ValueChanged handlers while controls sync
+    // (same _loading pattern as FastReadWindow): starts true so the
+    // SpeedSlider init event during InitializeComponent cannot write
+    // SpeechRate=0.6 (its Minimum) and save it over the saved speed
+    // — that is why a speed picked in Read reset to 0.6x on the
+    // next launch (the panel hosts this view at startup).
+    private bool _loading = true;
+    // True while this view sets the speed slider from an outside
+    // change (two-way sync): the ValueChanged handler must not
+    // write the same value back and re-fire the event.
+    private bool _syncingRate;
     private bool _updatingProgress;
     private bool _fullSize;
     // The share row is filled once per finished read (Populate rebuilds
@@ -100,6 +110,10 @@ public sealed partial class CompactReadingView : UserControl
     public CompactReadingView()
     {
         InitializeComponent();
+        // Two-way rate sync (Manh 2026-12-11): the Settings slider
+        // and the other read surface follow the latest change.
+        App.Settings.SpeechRateChanged += OnSpeechRateChangedElsewhere;
+        Unloaded += (_, _) => App.Settings.SpeechRateChanged -= OnSpeechRateChangedElsewhere;
         // Word highlight lives on the focus line (created once, range per slide).
         WordTextBlock.TextHighlighters.Add(_wordHighlighter);
         // Speed picker (mac: menu picker, 50-2000 step 50 — the window
@@ -600,10 +614,29 @@ public sealed partial class CompactReadingView : UserControl
     private void OnSpeedChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         SpeedValueText.Text = $"{e.NewValue:0.0}x";
-        if (_loading)
+        if (_loading || _syncingRate)
             return;
-        App.Settings.SpeechRate = e.NewValue;
-        SettingsStore.Save(App.Settings);
+        if (Math.Abs(App.Settings.SpeechRate - e.NewValue) > 0.001)
+        {
+            App.Settings.SpeechRate = e.NewValue;
+            SettingsStore.Save(App.Settings);
+        }
+    }
+
+    // The rate changed somewhere else (Settings or the other read
+    // surface): follow the latest value instead of keeping this
+    // slider's stale position. Clamped to this slider's own range
+    // (0.6-4) without writing back — the setting stays exact.
+    private void OnSpeechRateChangedElsewhere()
+    {
+        var rate = App.Settings.SpeechRate;
+        if (Math.Abs(SpeedSlider.Value - rate) > 0.001)
+        {
+            _syncingRate = true;
+            SpeedSlider.Value = Math.Clamp(rate, SpeedSlider.Minimum, SpeedSlider.Maximum);
+            SpeedValueText.Text = $"{SpeedSlider.Value:0.0}x";
+            _syncingRate = false;
+        }
     }
 
     private void OnReadingStyleChanged(object sender, SelectionChangedEventArgs e)

@@ -36,12 +36,27 @@
 //      transparent instead of a white box.
 //
 // Only the trigger icon uses the full transparent setup (it is the only
-// window that must be a bare circle). The panel tried stripping its
-// frame bits too (che-loa fix 2026-11-23) but went back to its frame
-// (Manh 2026-11-23: only 2 px recovered, rounded corners / shadow /
-// sharp pin lost) — the frame is now carried in the panel's
-// minimum-height formula instead. The toast keeps the normal window
-// setup (MakeBorderlessTopmost + MakeToolWindow).
+// window that must be a bare circle) — and the on-page overlay, again.
+// Five builds settle what the overlay needs (2026-12-10): #310 (blur on,
+// no LAYERED) showed the frames but clicks stuck; #311/#314/#316 (blur on
+// + LAYERED) showed the frames, clicks fell through, only the paragraph
+// area stayed grey-tinted; #313 (blur off + LAYERED) went opaque black;
+// #318 (blur off, no LAYERED, WM_NCHITTEST → HTTRANSPARENT) went opaque
+// black AND clicks stuck (HTTRANSPARENT only passes the hit test to
+// windows in the same thread — Microsoft Learn, WM_NCHITTEST — so it
+// cannot reach Word/Chrome in other processes). Conclusion: blur is
+// REQUIRED — without it DWM does not honour the window's alpha and the
+// window renders black — and LAYERED + TRANSPARENT is REQUIRED for
+// cross-process click-through. The #318 attribution of the black box to
+// the LAYERED bit was wrong (Kenny Kerr's layered-window note is about
+// a different composition path). The overlay is back on blur + LAYERED
+// (build #319); the remaining grey tint is addressed by region-limited
+// blur (SetBlurRegion), which confines the glass to the highlight
+// strips. The panel tried stripping its frame bits too (che-loa fix
+// 2026-11-23) but went back to its frame (Manh 2026-11-23: only 2 px
+// recovered, rounded corners / shadow / sharp pin lost) — the frame is
+// now carried in the panel's minimum-height formula instead. The toast
+// keeps the normal window setup (MakeBorderlessTopmost + MakeToolWindow).
 
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
@@ -76,8 +91,11 @@ internal static class TransparentWindow
     /// <summary>Make a WinUI window truly transparent (per-pixel alpha)
     /// with no frame, outline or shadow. Idempotent per HWND — a second
     /// call for the same window is a no-op. Returns false when the
-    /// window has no handle yet (the caller may retry on Loaded).</summary>
-    public static bool MakeTransparent(Window window)
+    /// window has no handle yet (the caller may retry on Loaded).
+    /// enableBlurBehind=false skips the DWM blur step — tried for the
+    /// overlay in builds #313 and #318, both of which rendered as an
+    /// opaque black box, so every caller passes true for now.</summary>
+    public static bool MakeTransparent(Window window, bool enableBlurBehind = true)
     {
         var hwnd = WindowNative.GetWindowHandle(window);
         if (hwnd == IntPtr.Zero)
@@ -111,14 +129,26 @@ internal static class TransparentWindow
             // 3. Strip the frame bits (the real shadow/outline source).
             WindowHelpers.StripWindowFrame(hwnd);
 
-            // 4. DWM alpha composition over the whole client area.
-            var blurBehind = new NativeMethods.DWM_BLURBEHIND
+            // 4. DWM alpha composition over the whole client area —
+            // without it the window renders as an opaque box (the
+            // overlay tried skipping it in builds #313 and #318 and
+            // went black on Word both times — the #318 theory that
+            // the LAYERED bit caused the black box was wrong, see
+            // the file header). On Win8+ this call produces NO blur
+            // effect (Microsoft Learn, DWM Blur Behind Overview) —
+            // it only makes DWM honour the window's alpha, and the
+            // composition veils the backdrop grey. The overlay narrows
+            // that veil to the highlight strips with SetBlurRegion below.
+            if (enableBlurBehind)
             {
-                dwFlags = NativeMethods.DWM_BB_ENABLE,
-                fEnable = true,
-                hRgnBlur = IntPtr.Zero,
-            };
-            NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind);
+                var blurBehind = new NativeMethods.DWM_BLURBEHIND
+                {
+                    dwFlags = NativeMethods.DWM_BB_ENABLE,
+                    fEnable = true,
+                    hRgnBlur = IntPtr.Zero,
+                };
+                NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind);
+            }
 
             // Suppress the faint 1 px accent border Win11 draws around
             // top-level windows.
@@ -152,6 +182,70 @@ internal static class TransparentWindow
         catch
         {
             return false;
+        }
+    }
+
+    // Region-limited blur (on-page overlay only, build #319): confine the
+    // DWM blur to the highlight strips, so the glass veil — the grey tint
+    // over the whole paragraph window in #311/#314/#316 — only darkens the
+    // backdrop UNDER the highlight fill, where it is invisible. Outside
+    // the region DWM uses the window's alpha channel instead (Microsoft
+    // Learn, DWM Blur Behind Overview), so alpha-0 pixels stay fully
+    // transparent. The strips arrive in DIPs relative to the window
+    // origin; the region is in client-area physical pixels (the window
+    // is frameless, so client origin == window origin). The region is
+    // owned by the caller and is freed as soon as the call returns
+    // (Microsoft Learn, DwmEnableBlurBehindWindow), so it is deleted in
+    // a finally. Returns false when the window has no handle yet. Call
+    // after every ShowFrames (the strips move with each segment); an
+    // empty strip list clears the blur to nowhere, leaving the whole
+    // window transparent.
+    public static bool SetBlurRegion(Window window, IReadOnlyList<(double Left, double Top, double Right, double Bottom)> strips, double scale)
+    {
+        var hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd == IntPtr.Zero)
+            return false;
+        IntPtr region = IntPtr.Zero;
+        try
+        {
+            // One rect per strip, OR-ed together; an empty list leaves an
+            // empty region (no blur anywhere — the whole window stays
+            // transparent instead of showing a stale strip's veil).
+            region = NativeMethods.CreateRectRgn(0, 0, 0, 0);
+            if (region == IntPtr.Zero)
+                return false;
+            foreach (var strip in strips)
+            {
+                // Round outward so the blur fully covers under the
+                // highlight; a sub-pixel rim past the fill is invisible.
+                var left = (int)Math.Floor(strip.Left * scale);
+                var top = (int)Math.Floor(strip.Top * scale);
+                var right = (int)Math.Ceiling(strip.Right * scale);
+                var bottom = (int)Math.Ceiling(strip.Bottom * scale);
+                var rect = NativeMethods.CreateRectRgn(left, top, Math.Max(right, left + 1), Math.Max(bottom, top + 1));
+                if (rect == IntPtr.Zero)
+                    continue;
+                try
+                {
+                    NativeMethods.CombineRgn(region, region, rect, NativeMethods.RGN_OR);
+                }
+                finally
+                {
+                    NativeMethods.DeleteObject(rect);
+                }
+            }
+            var blurBehind = new NativeMethods.DWM_BLURBEHIND
+            {
+                dwFlags = NativeMethods.DWM_BB_ENABLE | NativeMethods.DWM_BB_BLURREGION,
+                fEnable = true,
+                hRgnBlur = region,
+            };
+            return NativeMethods.DwmEnableBlurBehindWindow(hwnd, ref blurBehind) == 0;
+        }
+        finally
+        {
+            if (region != IntPtr.Zero)
+                NativeMethods.DeleteObject(region);
         }
     }
 

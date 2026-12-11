@@ -70,6 +70,7 @@ public sealed class TrayIconService : IDisposable
         Action restart,
         Action diagnoseWindows,
         Action diagnoseOpenLog,
+        Action diagnoseOpenOnPageLog,
         Action diagnoseOpenCelebrationLog,
         Action diagnoseOpenCrashLog,
         Action quit)
@@ -134,14 +135,15 @@ public sealed class TrayIconService : IDisposable
         };
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseWindows", "List windows", "\uE946", diagnoseWindows));
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenLog", "Open windows.log", "\uE8A5", diagnoseOpenLog));
-        // Celebration log (Manh 2026-12-10): every separate log file
-        // needs a submenu item to open it directly, so he does not
-        // have to type the path by hand — same glyph + pattern as
-        // "Open windows.log" above (and "Open onpage-spike.log" on
-        // the on-page branch).
+        // On-page spike log + celebration log (Manh 2026-12-10):
+        // every separate log file needs a submenu item to open it
+        // directly, so he does not have to type the path by hand —
+        // same glyph + pattern as "Open windows.log" above.
+        diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenOnPageLog", "Open onpage-spike.log", "\uE8A5", diagnoseOpenOnPageLog));
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenCelebrationLog", "Open celebration.log", "\uE8A5", diagnoseOpenCelebrationLog));
-        // Crash log (Manh 2026-12-11): same pattern as the other log
-        // files — open crash.log directly instead of typing the path.
+        // Crash log (Manh 2026-12-11): every separate log file needs
+        // a submenu item to open it directly — same glyph + pattern
+        // as "Open onpage-spike.log" above.
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenCrashLog", "Open crash.log", "\uE8A5", diagnoseOpenCrashLog));
         // Record toggle (Manh 2026-11-29): the item's text shows the
         // state ("Record diagnostics log: Off/On") — no icon, the state

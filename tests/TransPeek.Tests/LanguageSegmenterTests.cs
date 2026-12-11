@@ -1,0 +1,138 @@
+// Tests for the language segmenter (bước 2 on-page highlight).
+// Pure logic — the word-level classification, the inheritance of
+// unknown words, and the short-segment merge. The speech driving
+// itself (one SpeakAsync per segment) is verified by the Windows CI
+// build + live test, not on Linux CI.
+
+using TransPeek.Core.ContinuousListen;
+using TransPeek.Core.FastRead;
+using Xunit;
+
+namespace TransPeek.Tests;
+
+public sealed class LanguageSegmenterTests
+{
+    [Fact]
+    public void PureEnglish_IsOneSegment()
+    {
+        var result = LanguageSegmenter.Segment("Hello world, how are you today?", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+        Assert.Equal(0, result.Segments[0].StartWordIndex);
+        Assert.Equal(6, result.Segments[0].WordCount);
+    }
+
+    [Fact]
+    public void PureVietnamese_IsOneSegment()
+    {
+        var result = LanguageSegmenter.Segment("Xin chào các bạn, hôm nay thế nào?", "vi");
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+        Assert.Equal(8, result.Segments[0].WordCount);
+    }
+
+    [Fact]
+    public void MixedText_SplitsByLanguage()
+    {
+        var result = LanguageSegmenter.Segment("The cat ngồi trên the mat and sleeps.", "en");
+        Assert.Equal(3, result.Segments.Count);
+        Assert.Equal("en", result.Segments[0].Language);
+        Assert.Equal("The cat", result.Segments[0].Text);
+        Assert.Equal("vi", result.Segments[1].Language);
+        Assert.Equal("ngồi trên", result.Segments[1].Text);
+        Assert.Equal("en", result.Segments[2].Language);
+        Assert.Equal("the mat and sleeps.", result.Segments[2].Text);
+    }
+
+    [Fact]
+    public void UnknownWord_InheritsPreviousLanguage()
+    {
+        // "xyzabc" is in neither set: it takes the English around it
+        // instead of switching the voice on its own.
+        var result = LanguageSegmenter.Segment("Hello world xyzabc again today.", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void UnknownWordAtStart_InheritsNextLanguage()
+    {
+        var result = LanguageSegmenter.Segment("Xyzabc xin chào các bạn.", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void ShortSegment_MergesIntoPrevious()
+    {
+        // "mat" alone is one English word at the end: too short to
+        // switch for, so it keeps the Vietnamese voice before it.
+        var result = LanguageSegmenter.Segment("The cat ngồi trên mat", "en");
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal("en", result.Segments[0].Language);
+        Assert.Equal("The cat", result.Segments[0].Text);
+        Assert.Equal("vi", result.Segments[1].Language);
+        Assert.Equal("ngồi trên mat", result.Segments[1].Text);
+    }
+
+    [Fact]
+    public void ShortFirstSegment_MergesIntoNext()
+    {
+        // A single English word first: it folds into the Vietnamese
+        // run after it instead of opening with a one-word switch.
+        var result = LanguageSegmenter.Segment("Hello xin chào các bạn.", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+        Assert.Equal("Hello xin chào các bạn.", result.Segments[0].Text);
+    }
+
+    [Fact]
+    public void Numbers_AttachToCurrentLanguage()
+    {
+        var result = LanguageSegmenter.Segment("I have 3 apples and 2 oranges.", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void EmptyText_HasNoSegments()
+    {
+        Assert.Empty(LanguageSegmenter.Segment("", "en").Segments);
+        Assert.Empty(LanguageSegmenter.Segment("   ", "en").Segments);
+        Assert.Empty(LanguageSegmenter.Segment(null, "en").Segments);
+    }
+
+    [Fact]
+    public void SingleWord_StaysOneSegment()
+    {
+        var result = LanguageSegmenter.Segment("Hello", "en");
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void SegmentWordRanges_PartitionTheText()
+    {
+        // Every word belongs to exactly one segment, in order.
+        var result = LanguageSegmenter.Segment("The cat ngồi trên the mat and sleeps.", "en");
+        var covered = 0;
+        foreach (var segment in result.Segments)
+        {
+            Assert.Equal(covered, segment.StartWordIndex);
+            covered += segment.WordCount;
+        }
+        Assert.Equal(result.Words.Count, covered);
+    }
+
+    [Fact]
+    public void Tokenization_MatchesTokenIndexMap()
+    {
+        // The segmenter's word list and the sentence map's word list
+        // must be the same words — the highlight timer maps segment
+        // boundaries (segmenter indices) onto sentences (map indices).
+        const string text = "The cat ngồi trên the mat.\n\nSecond paragraph here!";
+        var map = RsvpEngine.BuildTokenMap(text, 275, 1);
+        var segmentation = LanguageSegmenter.Segment(text, "en");
+        Assert.Equal(map.Words, segmentation.Words);
+    }
+}

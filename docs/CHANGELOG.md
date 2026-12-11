@@ -8,6 +8,10 @@
 
 - **Branch builds publish a pre-release too (Manh 2026-12-04):** a green `feature/**` build now publishes a pre-release tagged `v0.1.4.<run>-branch` (zip `TransPeek-Windows-<run>-branch.zip`) on the Releases page — no more manual download from the run page. Cleanup deletes only older `-branch` pre-releases of the same branch (filtered by the release's target branch), never main's, never another branch's, never `-saved`. Same pattern as the Android repo (SeeLess) and the mac repo.
 
+## 2026-12-11
+
+- **PR #10 MERGED — main `8ef86918` (Build #354 XANH, pre-release `v0.1.4.354`):** màn chúc mừng (confetti) — checkpoint đúng trạng thái Build nhánh #352 (head `d10afa69`, Manh test duyệt gộp): bay mượt 3 kiểu (ExpressionAnimation + ruy-băng 10 đoạn xoắn), vật liệu đủ (giấy/foil/cườm/glow), không crash/kẹt. Còn nợ (làm sau trên main): delay vài ms đầu của FallingPetals + phần tử pháo chưa đẹp; bản chỉnh xấu hơn thì quay lại dùng checkpoint này. Nhánh `feature/celebration-confetti` không xoá sau khi gộp.
+
 ## 2026-12-08
 
 - **Spike bước 0 highlight trên trang — xong code (nhánh `feature/onpage-highlight`, từ main `ee2e3806`; Build nhánh #310 xanh, run 47892912891, head `c7a44a1f`, pre-release `v0.1.4.310-branch`; chờ Manh test trên Chrome/Word thật):** overlay trong suốt + xuyên chuột (`WS_EX_TRANSPARENT`, 0x00000020) + không cướp focus; probe khung từ qua UIA (`MoveEndpointByUnit` Word, tối đa 60 từ/đoạn, log `[Probe]`); đo khoảng ngắt giữa 2 lần nói (`[SpeakGap]` trong `SystemSpeechService`). Code mới `src/TransPeek/OnPage/` (`OnPageSpikeLog.cs`, `WordFrameProbe.cs`, `OnPageHighlightOverlay.xaml(.cs)`, `OnPageSpike.cs`); chain không đổi hành vi. Bước 1–5 chưa làm.
