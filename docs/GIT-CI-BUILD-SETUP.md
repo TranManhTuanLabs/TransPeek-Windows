@@ -259,6 +259,13 @@ they were merged into this single doc on 2026-12-02, see §4.)
   `target_commitish`), except the newest of that branch
   (`continue-on-error: true`). A build never deletes main's previews,
   another branch's, or a `-saved` tag — feature-branch pushes only.
+  (2026-12-11 fix: this step used to call `gh api ... --jq --arg
+  branch ...`, but `gh api` has no `--arg` flag, so the call failed at
+  once, the tag list came out empty, and `continue-on-error: true` hid
+  the failure — old branch previews piled up while the step still
+  reported success. The list is now filtered by piping `gh api` output
+  to real `jq`, which does have `--arg`. `jq` is preinstalled on the
+  `windows-latest` runner image.)
 
 ### Feature branches (branch standard, Manh 2026-11-17)
 

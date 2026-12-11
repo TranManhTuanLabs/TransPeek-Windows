@@ -71,6 +71,7 @@ public sealed class TrayIconService : IDisposable
         Action diagnoseWindows,
         Action diagnoseOpenLog,
         Action diagnoseOpenOnPageLog,
+        Action diagnoseOpenCelebrationLog,
         Action diagnoseOpenCrashLog,
         Action quit)
     {
@@ -134,12 +135,12 @@ public sealed class TrayIconService : IDisposable
         };
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseWindows", "List windows", "\uE946", diagnoseWindows));
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenLog", "Open windows.log", "\uE8A5", diagnoseOpenLog));
-        // On-page spike log (Manh 2026-12-10): every separate log file
-        // needs a submenu item to open it directly, so he does not
-        // have to type the path by hand — same glyph + pattern as
-        // "Open windows.log" above. The celebration log gets its own
-        // item on the celebration branch, not here.
+        // On-page spike log + celebration log (Manh 2026-12-10):
+        // every separate log file needs a submenu item to open it
+        // directly, so he does not have to type the path by hand —
+        // same glyph + pattern as "Open windows.log" above.
         diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenOnPageLog", "Open onpage-spike.log", "\uE8A5", diagnoseOpenOnPageLog));
+        diagnoseSub.Items.Add(Item("Tray.Menu.DiagnoseOpenCelebrationLog", "Open celebration.log", "\uE8A5", diagnoseOpenCelebrationLog));
         // Crash log (Manh 2026-12-11): every separate log file needs
         // a submenu item to open it directly — same glyph + pattern
         // as "Open onpage-spike.log" above.

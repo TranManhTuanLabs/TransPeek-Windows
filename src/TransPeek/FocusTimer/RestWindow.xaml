@@ -29,5 +29,9 @@
             <Button Content="Done" Click="OnDoneClicked" HorizontalAlignment="Center" Margin="0,8,0,0"
                     BorderBrush="#0078D4" BorderThickness="1" />
         </StackPanel>
+
+        <!-- Celebration confetti (feature/celebration-confetti): a
+             hit-test-invisible layer over the whole window. -->
+        <Grid x:Name="ConfettiHost" IsHitTestVisible="False" />
     </Grid>
 </Window>

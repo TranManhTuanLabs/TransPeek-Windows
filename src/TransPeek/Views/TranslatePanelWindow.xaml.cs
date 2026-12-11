@@ -309,6 +309,10 @@ public sealed partial class TranslatePanelWindow : Window, ITranslatePanel
         FastReadTabPanel.OnStartReading = () => SetPinned(true);
         FastReadTabPanel.OnOpenInWindow = () => _fastReadWindowRequested(FastReadTabPanel.SourceText);
         FastReadTabPanel.OnToggleMaximize = TogglePanelSize;
+        // Celebration auto-exit (feature/celebration-confetti, step
+        // 2): unpin + close the panel when a manual Lite read
+        // finished 6 s ago with no interaction inside.
+        FastReadTabPanel.OnAutoExit = () => { SetPinned(false); HidePanel(); };
         _focusTimerStore.PropertyChanged += OnFocusTimerStoreChanged;
         // Auto-play chain: when the auto-played source finishes and
         // Auto-play translation is also on, speak the translation.

@@ -1,71 +1,87 @@
 # AI Context — TransPeek-Windows
 
-> Bối cảnh cho AI làm việc trong repo này. Quy tắc làm việc: `AGENTS.md`.
-> Trạng thái hiện tại: `PROJECT_STATE.md`. Bản đồ docs: `STRUCTURE_MAP.md`.
+> Context for an AI working in this repo. Working rules: `AGENTS.md`.
+> Current state: `PROJECT_STATE.md`. Docs map: `STRUCTURE_MAP.md`.
+> Last updated: **2026-12-09** (was stale at v0.1.3 + the `[build-app]` gate — see §6).
 
-## 1. App là gì
+## 1. What the app is
 
-- **TransPeek-Windows**: app dịch / tra từ / nghe (TTS) / OCR cho Windows 11,
-  bản native Windows của TransPeek (fork từ MoePeek, macOS).
-- **Định hướng (Manh chốt):** (1) Dịch/tra từ là chính, OCR hỗ trợ; (2) TTS là tính
-  năng chính để NGHE text thay vì đọc bằng mắt. Cả 2 chung 1 float icon:
-  **HOVER → dịch; CLICK → nghe**.
+- **TransPeek-Windows**: translator / word lookup / listening (TTS) / OCR app for Windows 11,
+  the native Windows build of TransPeek (forked from MoePeek, macOS).
+- **Direction (Manh decided):** (1) translation/lookup first, OCR supports it; (2) TTS is
+  a main feature for LISTENING to text instead of reading it. Both share one float icon:
+  **HOVER → translate; CLICK → listen**.
 - Repo: `TranManhTuanLabs/TransPeek-Windows`, branch `main`, public.
-- Version hiện tại: **0.1.3** (pre-release tự động); stable sau là **0.1.4**.
+- Current version: **0.1.4** (pre-release automatically on every code push). Stable 0.1.4
+  is created manually later. Latest main: Build **#304 green**, pre-release `v0.1.4.304`.
 
 ## 2. Stack
 
 - **WinUI 3 + C#, Windows App SDK 1.8.12 (.NET 8)**, target
   `net8.0-windows10.0.22000.0`, unpackaged, self-contained, publish `win-x64`.
-- `src/TransPeek/` (app), `src/TransPeek.Core/` (logic thuần),
-  `tests/TransPeek.Tests/` (chỉ test logic Core).
-- Ngôn ngữ UI gốc English; tiếng Việt thêm sau khi app hoàn thiện.
+- `src/TransPeek/` (app), `src/TransPeek.Core/` (pure logic),
+  `tests/TransPeek.Tests/` (Core logic tests only).
+- UI language is English first; Vietnamese comes later, when the app is finished.
 
-## 3. Quyết định lớn đã chốt (chi tiết: `DECISIONS.md`)
+## 3. Big decisions already made (details: `DECISIONS.md`)
 
-- **Dịch:** Google Translate; retry 429 tối đa 3 lần (backoff 1s/2s/4s),
-  KHÔNG fallback provider.
-- **TTS:** chỉ giọng hệ thống Windows (`Windows.Media.SpeechSynthesis`) cho 0.1.4.
-  KHÔNG SAPI, KHÔNG Edge, KHÔNG Azure giai đoạn này.
-- **OCR:** Tesseract (vie + eng nhúng sẵn, zip ~150MB; 123 ngôn ngữ tải thêm trong app)
-  + Windows OCR (không nhúng/tải ngầm được, chỉ mở Settings cho user tự cài).
-- **Panel:** xem spec chốt `UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md` — mở mặc định
-  420×450, min 400×450, max rộng 600 / cao 800, cap output 260, min card 218,
-  auto-fit + snap-back, mỗi lần mở về mặc định.
-- **Phát hành:** 1 git flow, 1 version → Velopack (GitHub) + MSIX (Store); Privacy Policy
-  bắt buộc; SignPath Foundation ($0) để ký bản GitHub.
-- **CI:** chỉ build app khi commit có `[build-app]`; docs-only không trigger CI;
-  pre-release tự động, chỉ giữ mới nhất; stable 0.1.4 tạo thủ công.
+- **Translate:** Google Translate; retry 429 up to 3 times (backoff 1s/2s/4s),
+  NO fallback provider.
+- **TTS:** system voices only for 0.1.4 (`Windows.Media.SpeechSynthesis`).
+  NO SAPI, NO Edge, NO Azure at this stage. Speaker law (one voice at a time, both
+  directions) + separate speaker indicator + Read speaker — shipped.
+- **OCR:** Tesseract (vie + eng bundled, zip ~150 MB; 123 more languages downloadable
+  in-app) + Windows OCR (not bundled/downloadable in-app, only opens Settings for the
+  user to install).
+- **Panel:** see the locked spec `UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md` — default open
+  420×450, min 400×450, max width 600 / height 800, output cap 260, min card 218,
+  auto-fit + snap-back, back to default on every open. Speaker-cover bug: fixed and
+  verified (Manh test #250 OK 24/11).
+- **Release:** 1 git flow, 1 version → Velopack (GitHub) + MSIX (Store); Privacy Policy
+  required; SignPath Foundation ($0) to sign the GitHub build.
+- **CI:** every code push builds the app (the `[build-app]` gate was removed 18/11);
+  docs-only changes do not trigger CI; pre-release automatically, only the newest kept;
+  branch builds publish their own pre-release (`v0.1.4.<run>-branch`, toggle ON);
+  stable 0.1.4 is created manually.
 
-## 4. File quan trọng
+## 4. Key files
 
-- Panel: `src/TransPeek/Views/TranslatePanelWindow.xaml(.cs)` (hằng số size ~dòng 50–121).
+- Panel: `src/TransPeek/Views/TranslatePanelWindow.xaml(.cs)` (size constants ~lines 50–121).
 - Settings: `src/TransPeek.Core/Settings/AppSettings.cs` (`PanelWidth=420`,
   `PanelHeight=450`, migration `SettingsVersion`).
 - TTS: `src/TransPeek/Services/SystemSpeechService.cs`.
 - OCR: `src/TransPeek.Core/Ocr/TesseractLanguageCatalog.cs`.
 - CI: `.github/workflows/build.yml`.
 
-## 5. Đường dẫn trên máy Manh
+## 5. Paths on Manh's machine
 
 - Crash log `%LOCALAPPDATA%\TransPeek\crash.log`, windows log
   `%LOCALAPPDATA%\TransPeek\windows.log`, settings
   `%LOCALAPPDATA%\TransPeek\settings.json`, tessdata
-  `%LOCALAPPDATA%\TransPeek\tessdata`, ảnh OCR
+  `%LOCALAPPDATA%\TransPeek\tessdata`, OCR image
   `%LOCALAPPDATA%\TransPeek\ocr-capture.png`.
-- Lệnh tắt app: `taskkill /F /IM TransPeek.exe`. Nhắc Manh thoát hẳn bản cũ
-  trước khi mở bản mới (tránh test nhầm bản cũ còn chạy ở tray).
+- Kill the app: `taskkill /F /IM TransPeek.exe`. Remind Manh to fully quit the old build
+  before opening a new one (avoid testing the old build still running in the tray).
 
-## 6. Người dùng
+## 6. The user
 
-- **Manh**: nói tiếng Việt; không phải dân IT gốc, đang học, vibecode bằng AI.
-  Muốn AI vừa làm vừa dạy dần, chỉnh từ kỹ thuật sai thành đúng ngay lúc nói.
-  Quyết nhanh, muốn làm đầu-cuối, gộp 2–3 sửa vào 1 commit + 1 vòng test.
+- **Manh**: speaks Vietnamese; not from an IT background, learning, vibecoding with AI.
+  Wants the AI to teach gradually while working, and to correct a wrong technical term
+  the moment he says it. Decides fast, wants end-to-end work, batches 2–3 fixes into
+  1 commit + 1 test round.
 
-## Liên kết
+## 7. Why this file was rewritten (2026-12-09)
 
-- [Quy tắc làm việc](AGENTS.md)
-- [Trạng thái dự án](PROJECT_STATE.md)
-- [Bản đồ docs](STRUCTURE_MAP.md)
-- [Kiến trúc](ARCHITECTURE.md)
-- [Quyết định đã chốt](DECISIONS.md)
+- It went stale at v0.1.3 and still said "build only with `[build-app]`" — wrong since
+  18/11 (the gate was removed; every code push builds). A stale context file makes every
+  new AI session start from wrong facts. Rule added in `AGENTS.md` §10 (09/12/2026):
+  status docs (`AI_CONTEXT.md` included) are updated in the same round as the work
+  they describe.
+
+## Links
+
+- [Working rules](AGENTS.md)
+- [Project state](PROJECT_STATE.md)
+- [Docs map](STRUCTURE_MAP.md)
+- [Architecture](ARCHITECTURE.md)
+- [Decisions made](DECISIONS.md)

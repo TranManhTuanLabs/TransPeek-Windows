@@ -22,6 +22,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TransPeek.Celebration;
 using TransPeek.Core.Settings;
 using TransPeek.Interop;
 using TransPeek.Services;
@@ -45,6 +46,10 @@ public sealed partial class FastReadWindow : Window
     // the mouse is on the speaker button or on the panel itself, and
     // hides 300 ms after leaving both).
     private readonly DispatcherTimer _voicePanelHideTimer = new();
+    // Celebration auto-exit (feature/celebration-confetti, step 2):
+    // 6 s after a read finishes, close this window — unless the user
+    // clicks or types inside it first (then the timer stops).
+    private readonly DispatcherTimer _autoExitTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private bool _hoveringSpeaker;
     private bool _hoveringVoicePanel;
     // A voice picker dropdown is open (the dropdown is a Popup — the
@@ -113,12 +118,26 @@ public sealed partial class FastReadWindow : Window
             if (!_hoveringSpeaker && !_hoveringVoicePanel && !_voiceDropdownOpen)
                 VoicePanel.Visibility = Visibility.Collapsed;
         };
+        _autoExitTimer.Tick += (_, _) =>
+        {
+            _autoExitTimer.Stop();
+            // Only close while the finished read is still showing —
+            // replay (or a new text) flips IsFinished off first.
+            if (_viewModel.IsFinished)
+                Close();
+        };
         // PreviewKeyDown (tunnel), NOT KeyDown (bubble): Space must be
         // caught before a focused button sees it — KeyDown reaches the
         // parent only after the button already handled Space (the repo
         // link got activated this way in the panel lite reader).
         if (Content is FrameworkElement contentRoot)
+        {
             contentRoot.PreviewKeyDown += OnKeyDown;
+            // Celebration auto-exit (step 2): any key / click inside
+            // the window in the 6 s after a finish cancels it.
+            contentRoot.PreviewKeyDown += (_, _) => CancelAutoExit();
+            contentRoot.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => CancelAutoExit()), true);
+        }
         // Wheel over the progress slider steps one word — a Slider
         // consumes the wheel itself (seek) and marks it handled, so a
         // plain XAML handler would never fire. Attach with
@@ -136,6 +155,7 @@ public sealed partial class FastReadWindow : Window
         ContextScroller.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(OnContextPointerCaptureLost), true);
         Closed += (_, _) =>
         {
+            _autoExitTimer.Stop();
             SaveWindowSize();
             _speech.Dispose();
         };
@@ -331,12 +351,30 @@ public sealed partial class FastReadWindow : Window
             CompletionText.Text = completion;
             ShareRowBuilder.Populate(CompletionShareRowPanel, _viewModel.ShareText);
             CompletionPanel.Visibility = Visibility.Visible;
+            // Celebration (feature/celebration-confetti): confetti
+            // over the window when a read finishes, then auto-exit
+            // in 6 s unless the user interacts (step 2).
+            CelebrationLog.Line("finished full");
+            CelebrationConfetti.Show(ConfettiHost);
+            StartAutoExit();
         }
         else
         {
             CompletionPanel.Visibility = Visibility.Collapsed;
+            CancelAutoExit();
         }
     }
+
+    /// <summary>Celebration auto-exit (step 2, mac): close this window
+    /// 6 s after a read finishes. Any click / key inside cancels it
+    /// for good — the timer never re-counts.</summary>
+    private void StartAutoExit()
+    {
+        _autoExitTimer.Stop();
+        _autoExitTimer.Start();
+    }
+
+    private void CancelAutoExit() => _autoExitTimer.Stop();
 
     /// <summary>Sync the bottom-bar / popover controls from the view
     /// model (the window's half of LoadText used to do this inline).
