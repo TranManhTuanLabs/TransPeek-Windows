@@ -52,7 +52,7 @@ public static class LanguageSegmenter
     // default, and a start cost made an unknown first word open
     // in the default voice instead of following its neighbours.
     private const double CorePrior = 0.55;
-    private const double SwitchCost = 1.8;
+    private const double SwitchCost = 1.4;
     private const double ExtraEntryCost = 1.2;
     private const double StartCost = 0;
 
