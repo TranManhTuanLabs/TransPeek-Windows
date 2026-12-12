@@ -358,6 +358,26 @@ stands: `ARCHITECTURE.md`.
   while the project is small (SeeLess keeps `docs/ADR/` only as a
   pointer/reference for larger-project practice).
 
+## Auto-switch voice — sequence-scored (2026-12-12)
+
+Settled after company logs #402/#405: auto-switch scores every
+candidate language for every word (script, diacritics, dictionary,
+character patterns, capitalization) and picks the best whole-sequence
+path (Viterbi) with a switch cost; core languages (source, target,
+system, English, paragraph-dominant) are preferred over extra
+installed-voice languages. No minimum segment length: a strong lone
+technical word switches, a weak shared word inherits its neighbours.
+Candidate set is hybrid: formula set plus every installed-voice
+language; Listening languages only restricts or disables. This
+replaced per-word guessing, which missed lone English words and
+misread short shared words. Design home: Mac repo
+`docs/FEATURES/TTS_WORD_SYNC_HIGHLIGHT.md`, experimental-direction
+section; Windows proved it first, Mac ports after. Merged to main in
+PR #12 (merge `4b1e95a`), pin icon vector excluded and kept on
+`feature/onpage-highlight` for further testing. Known follow-up:
+highlight timer scales linearly with speech rate, so at 2.5x it runs
+ahead of the voice and waits at segment ends; make it sublinear.
+
 ## Links
 
 - [Troubleshooting](TROUBLESHOOTING.md)
