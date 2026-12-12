@@ -292,3 +292,20 @@
 - [Trạng thái dự án](PROJECT_STATE.md)
 - [Bản đồ docs](STRUCTURE_MAP.md)
 - [Panel UX (CHỐT)](UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md)
+
+## New features — research first, then build the best approach (Manh 2026-12-12, all repos)
+
+For every feature, small, medium, or large (the agent judges the size):
+do not invent an approach from memory. Check the internet first, or do
+proper research (write a doc comparing options when needed), then pick
+the best approach and build that. Inventing first means many test/fix
+rounds, then researching and rebuilding anyway — double the work.
+
+- Small, clear feature with a native control/API: a quick check of the
+  official reference is enough.
+- Medium/large feature, or a problem with several known approaches:
+  research properly and record the comparison in docs before coding.
+- Lesson: auto-switch for short alternating words — hand-invented
+  per-word rules missed lone English words through many test rounds;
+  research found sequence labelling (Viterbi scoring), which worked
+  immediately and was proven better by live logs.
