@@ -3,8 +3,8 @@
 // line, a single line break, or an indented next sentence (spec §3).
 // A cluster is the group of sentences around the current one with no
 // paragraph boundary between them. A block with no boundary inside
-// has exactly one cluster (the whole block) — the overlay then draws
-// no cluster fill at all (the block fill covers it, spec §3).
+// has exactly one cluster (the whole block) — the overlay still
+// paints it (direction A, mac parity — Manh 2026-12-12, spec §3).
 
 using TransPeek.Core.FastRead;
 

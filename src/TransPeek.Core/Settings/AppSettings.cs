@@ -10,6 +10,7 @@
 // vault is a post-v0.1 task; until then the file is per-user
 // (%LOCALAPPDATA%) and the risk is stated in Settings UI + README.
 
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TransPeek.Core.Dictionary;
@@ -204,6 +205,43 @@ public sealed class AppSettings
     /// <summary>Read the translation aloud automatically after a
     /// translation finishes.</summary>
     public bool AutoPlayTranslation { get; set; } = false;
+    /// <summary>Languages the voice may auto-switch between while
+    /// listening/reading (auto-switch Layer 2, hybrid design). Null
+    /// = Auto (formula + every language with an installed voice);
+    /// an explicit list restricts switching to those languages; an
+    /// empty list = no auto-switching, one voice.</summary>
+    public List<string>? ListeningLanguages { get; set; }
+
+    // The effective auto-switch candidate set: the chosen languages,
+    // or the hybrid default (mac doc TTS_WORD_SYNC_HIGHLIGHT.md §7,
+    // Manh 2026-12-12): English (fallback) + system language +
+    // target + source when chosen explicitly + every language with
+    // an installed voice, deduplicated — no hardcoded pair, no
+    // configuration needed for switching to work.
+    public List<string> EffectiveListeningLanguages(
+        IEnumerable<string>? voiceLanguages = null)
+    {
+        if (ListeningLanguages is not null)
+            return ListeningLanguages;
+        var set = new List<string> { "en" };
+        void Add(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code) || code == LanguageCode.Auto)
+                return;
+            var two = code.Split('-')[0].ToLowerInvariant();
+            if (!set.Contains(two))
+                set.Add(two);
+        }
+        Add(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+        Add(TargetLanguage);
+        Add(SourceLanguage);
+        if (voiceLanguages is not null)
+        {
+            foreach (var code in voiceLanguages)
+                Add(code);
+        }
+        return set;
+    }
 
     // --- Fast Read / RSVP (feature/fast-read-rsvp) ---
     /// <summary>What a click on the float icon does: "Speak" (read the
@@ -281,10 +319,10 @@ public sealed class AppSettings
     // fills 0.30, underline + vertical line solid — never stored, so
     // no opacity setting exists). A bad hex (only possible by editing
     // settings.json by hand) falls back to the layer's default when
-    // read. Shown flags default per spec, EXCEPT Block + Line: step 1
-    // already ships them ON (the block fill + vertical line are the
-    // step-1 drawing), so their defaults stay ON here — the spec
-    // says OFF, see TASK_QUEUE (branch feature/onpage-highlight).
+    // read. Spec defaults: Word + Underline ON only (mac parity).
+    // This branch temporarily defaults ALL layers ON for testing
+    // (Manh 2026-12-12); before merging to main, reset all Shown
+    // defaults to spec — Line + Block OFF too (see TASK_QUEUE).
     public string HighlightUnderlineHex { get; set; } = "#5666F0";
     public string HighlightLineHex { get; set; } = "#8CBFFF";
     public string HighlightWordHex { get; set; } = "#5666F0";
@@ -292,11 +330,11 @@ public sealed class AppSettings
     public string HighlightParagraphHex { get; set; } = "#FFC2D1";
     public string HighlightBlockHex { get; set; } = "#BFF2B3";
     public bool HighlightUnderlineShown { get; set; } = true;
-    public bool HighlightLineShown { get; set; } = true;
+    public bool HighlightLineShown { get; set; } = false;
     public bool HighlightWordShown { get; set; } = true;
     public bool HighlightSentenceShown { get; set; } = false;
     public bool HighlightParagraphShown { get; set; } = false;
-    public bool HighlightBlockShown { get; set; } = true;
+    public bool HighlightBlockShown { get; set; } = false;
     /// <summary>Which unit the vertical bar follows: "Sentence"
     /// (default), "Paragraph" (its cluster) or "Block".</summary>
     public string HighlightLineFollows { get; set; } = "Sentence";

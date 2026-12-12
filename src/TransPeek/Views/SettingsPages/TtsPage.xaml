@@ -74,6 +74,16 @@
             <TextBlock x:Uid="Settings.Tts.LanguagePackNote" Text="Voices also come from Windows language packs. To add one, open Windows Settings → Time &amp; language → Language &amp; region → Add a language, then click Refresh to see it here."
                        FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
 
+            <!-- Listening languages (auto-switch Layer 2): which
+                 languages the voice may switch between while
+                 listening and reading. -->
+            <TextBlock x:Uid="Settings.Tts.ListeningLanguages" Text="Listening languages" FontWeight="SemiBold" Margin="0,8,0,0" />
+            <TextBlock x:Uid="Settings.Tts.ListeningLanguagesNote" Text="The voice switches automatically between languages with installed voices while listening and reading. Turn a language off to exclude it; turn all off to keep one voice."
+                       FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
+            <!-- One toggle per candidate language, generated in code
+                 from the hybrid set (formula + installed voices). -->
+            <StackPanel x:Name="ListeningLanguagesPanel" />
+
             <!-- Test: hear a voice before leaving Settings. -->
             <TextBlock x:Uid="Settings.Tts.Test" Text="Test" FontWeight="SemiBold" Margin="0,8,0,0" />
             <TextBox x:Name="TestTextBox" x:Uid="Settings.Tts.TestText" Header="Test text" Text="Hello," />

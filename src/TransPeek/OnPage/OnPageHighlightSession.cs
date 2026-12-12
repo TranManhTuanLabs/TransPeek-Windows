@@ -136,7 +136,8 @@ public sealed class OnPageHighlightSession
         // "highlight chạy vượt trước word đang đọc").
         _currentWpm = 0;
         RefreshInterval();
-        OnPageSpikeLog.AppendLine($"[Spike] highlight session start speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
+        OnPageSpikeLog.AppendLine($"[Spike] highlight session start session={OnPageSpikeLog.CurrentSessionId} speechRate={App.Settings.SpeechRate:F1} wpm={_currentWpm} words={_map.TotalWords} paused={paused}");
+        LogHighlightStructure();
         _timer.Start();
         // Timer witness (this round): proves Start() actually left
         // the timer running — the #361 log showed IsRunning false
@@ -287,11 +288,14 @@ public sealed class OnPageHighlightSession
 
     // Words per minute the voice actually speaks at SpeechRate 1.0x
     // (an estimate — the TTS rate, not the RSVP reading speed):
-    // 150 wpm at 1.0x, scaled linearly (4.0x is 600 wpm). The
+    // 175 wpm at 1.0x, scaled linearly (company log #394: the
+    // Vietnamese voice at rate 1.2 measured 183-248 wpm per segment,
+    // ~210 average = 175 base; the old 150 base lagged, resync
+    // snaps up to +11 words). The
     // segment boundary caps any error to one segment; the resync /
     // waiting logs below calibrate this number on the next log round
     // (steady snaps mean raise it, steady waiting means lower it).
-    private const double BaseWpmAtSpeechRate1 = 150;
+    private const double BaseWpmAtSpeechRate1 = 175;
 
     // The timer's pace at the current speech rate.
     private static int SpeechWpm()
@@ -478,9 +482,70 @@ public sealed class OnPageHighlightSession
         if (_sentenceIndex != _lastLoggedSentence)
         {
             _lastLoggedSentence = _sentenceIndex;
-            OnPageSpikeLog.AppendLine($"[Spike] highlight word={_wordIndex} sentence={_sentenceIndex} wordDrawn={!wordRect.IsEmpty}");
+            var cluster = ClusterContaining(range);
+            OnPageSpikeLog.AppendLine(
+                $"[Highlight] session={OnPageSpikeLog.CurrentSessionId} word={_wordIndex} sentence={_sentenceIndex}/{_map.Sentences.Count} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\" cluster={cluster} sentenceFrames={sentenceFrames.Count} wordRect={RectText(wordRect)} sentenceRect={RectText(sentenceRect)} clusterRect={RectText(clusterRect)}");
         }
         _overlay.UpdateHighlight(new HighlightFrame(sentenceFrames, wordRect, clusterRect, lineRect));
+    }
+
+    // Highlight structure log (Manh 2026-12-12): the paragraph's
+    // sentences and clusters with word ranges and previews, plus
+    // which layers are shown — so a sent log shows exactly what
+    // each layer should paint, no eyeballing needed.
+    private void LogHighlightStructure()
+    {
+        if (_map is null)
+            return;
+        var s = App.Settings;
+        OnPageSpikeLog.AppendLine(
+            $"[Highlight] paragraph words={_map.TotalWords} sentences={_map.Sentences.Count} clusters={_clusters?.Count ?? 0} layers: underline={s.HighlightUnderlineShown} line={s.HighlightLineShown} word={s.HighlightWordShown} sentence={s.HighlightSentenceShown} paragraph={s.HighlightParagraphShown} block={s.HighlightBlockShown}");
+        for (var i = 0; i < _map.Sentences.Count; i++)
+        {
+            var range = _map.Sentences[i];
+            OnPageSpikeLog.AppendLine(
+                $"[Highlight] sentence {i} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\"");
+        }
+        if (_clusters is not null)
+        {
+            for (var i = 0; i < _clusters.Count; i++)
+            {
+                var range = _clusters[i];
+                OnPageSpikeLog.AppendLine(
+                    $"[Highlight] cluster {i} words={range.StartWordIndex}-{range.StartWordIndex + range.WordCount - 1} \"{Preview(range)}\"");
+            }
+        }
+    }
+
+    // Which cluster (index + word range) holds a sentence range,
+    // for the sentence-change log line.
+    private string ClusterContaining(TokenRange sentence)
+    {
+        if (_clusters is null)
+            return "none";
+        for (var i = 0; i < _clusters.Count; i++)
+        {
+            var cluster = _clusters[i];
+            if (sentence.StartWordIndex >= cluster.StartWordIndex
+                && sentence.StartWordIndex < cluster.StartWordIndex + cluster.WordCount)
+                return $"{i}/{_clusters.Count} words={cluster.StartWordIndex}-{cluster.StartWordIndex + cluster.WordCount - 1} \"{Preview(cluster)}\"";
+        }
+        return "none";
+    }
+
+    // Compact rect for log lines: empty vs position/size tells a
+    // missing frame from a misplaced one.
+    private static string RectText(Rectangle rect) =>
+        rect.IsEmpty ? "empty" : $"({rect.X},{rect.Y} {rect.Width}x{rect.Height})";
+
+    // Short text preview of a word range for log lines.
+    private string Preview(TokenRange range)
+    {
+        if (_map is null)
+            return "";
+        var text = string.Join(" ", _map.Words
+            .Skip(range.StartWordIndex).Take(range.WordCount));
+        return text.Length <= 60 ? text : text[..60] + "…";
     }
 
     // The probed frames of a word range (physical px), skipping empty
@@ -517,11 +582,12 @@ public sealed class OnPageHighlightSession
     }
 
     // The cluster holding a sentence (physical px): the union of its
-    // sentences' frames. Empty when the paragraph has a single
-    // cluster (the block fill covers it) or when no frame exists.
+    // sentences' frames. Always painted, even when the block is a
+    // single cluster (direction A, mac parity — Manh 2026-12-12);
+    // empty only when no frame exists.
     private Rectangle ClusterRectFor(TokenRange sentence)
     {
-        if (_clusters is null || _clusters.Count <= 1)
+        if (_clusters is null)
             return Rectangle.Empty;
         foreach (var cluster in _clusters)
         {

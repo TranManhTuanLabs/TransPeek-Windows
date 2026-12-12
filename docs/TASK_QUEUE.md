@@ -49,3 +49,6 @@
 - [Trạng thái dự án](PROJECT_STATE.md)
 - [Lộ trình](MASTER_PLAN.md)
 - [Panel UX (bug che loa)](UI/UX_DESIGN/FLOAT_POPUP_PANEL_UX.md)
+
+- Pin icon vector (branch feature/onpage-highlight, Windows): accent fill pinned / accent outline unpinned, handle cut twice; excluded from the 2026-12-12 main sync by Manh, test continues on the branch before merging.
+- Sequence-scored auto-switch merged to main 2026-12-12 after company logs #402/#405; Mac port pending Manh's go-ahead.

@@ -170,4 +170,20 @@ public sealed class RsvpEngineTests
         Assert.Equal(2, RsvpEngine.SlideIndexForWord(doc, 4));
         Assert.Equal(2, RsvpEngine.SlideIndexForWord(doc, 99));
     }
+
+    // Sentence ranges: closing quotes/brackets after the period
+    // still end the sentence (." .) ?") — otherwise several
+    // sentences merge and the sentence fill paints them all at once.
+    [Theory]
+    [InlineData("Anh nói. Rồi đi.", 2)]
+    [InlineData("Anh nói.\" Rồi đi.", 2)]
+    [InlineData("Anh nói.” Rồi đi.", 2)]
+    [InlineData("(Anh nói.) Rồi đi.", 2)]
+    [InlineData("Thật không?\" Anh hỏi.", 2)]
+    [InlineData("Anh nói rồi đi", 1)]
+    public void SentenceRanges_SplitOnSentenceEnd(string text, int expected)
+    {
+        var map = RsvpEngine.BuildTokenMap(text, 275, 1);
+        Assert.Equal(expected, map.Sentences.Count);
+    }
 }

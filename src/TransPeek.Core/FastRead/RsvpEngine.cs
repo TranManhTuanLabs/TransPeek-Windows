@@ -394,6 +394,13 @@ public static class RsvpEngine
     private static bool EndsPunctuation(string word)
         => word.EndsWith(',') || word.EndsWith(';') || word.EndsWith(':');
 
+    // Sentence-ending word, allowing closing quotes/brackets after
+    // the punctuation (." .) ?") so sentences do not merge into one.
     private static bool EndsSentence(string word)
-        => word.EndsWith('.') || word.EndsWith('?') || word.EndsWith('!');
+    {
+        var end = word.Length - 1;
+        while (end >= 0 && word[end] is '"' or '\'' or '”' or '’' or ')' or ']' or '}')
+            end--;
+        return end >= 0 && word[end] is '.' or '?' or '!';
+    }
 }

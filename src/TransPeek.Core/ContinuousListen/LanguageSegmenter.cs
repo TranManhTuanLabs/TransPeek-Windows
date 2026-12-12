@@ -1,12 +1,16 @@
-// Language segmenter (bước 2 on-page highlight): split spoken text
-// into runs of one language — one segment = one utterance = one
-// voice. Lives in Core (not in the spike) because auto-switch Layer 2
-// (TASK_QUEUE item 4) reuses it for the reader + the float icon.
-// V1 classifier (approved plan): Vietnamese diacritics → vi, a
-// common-English-words list → en, everything else inherits the
-// neighbouring language — never guessed on its own (names and short
-// words without diacritics, like "con"/"tra"/"bro", are ambiguous;
-// the mac short-word lookahead is a separate, unimplemented item).
+// Language segmenter: split spoken text into runs of one language —
+// one segment = one utterance = one voice. Sequence-scored
+// auto-switch (Manh approved trial 2026-12-12, mac doc
+// TTS_WORD_SYNC_HIGHLIGHT.md §7 "Experimental direction"): every
+// word scores evidence for every candidate language
+// (LanguageDetector.ScoreWord) and a Viterbi path picks the best
+// whole-sequence language assignment — word evidence + core prior,
+// minus a switch cost per voice change. Neighbours pull ambiguous
+// short words into the right run ("máy in mới" stays Vietnamese,
+// "open settings in app" is one English run). No blanket minimum
+// segment: a strong lone word switches, a weak shared word does
+// not. The previous per-word rules are the rollback baseline if
+// live logs prove this worse.
 
 namespace TransPeek.Core.ContinuousListen;
 
@@ -16,8 +20,15 @@ namespace TransPeek.Core.ContinuousListen;
 public sealed record LanguageSegment(string Text, string Language, int StartWordIndex, int WordCount);
 
 /// <summary>The segmentation of a text: the word list (same split as
-/// TokenIndexMap.Words) plus the language segments over it.</summary>
-public sealed record Segmentation(IReadOnlyList<string> Words, IReadOnlyList<LanguageSegment> Segments);
+/// TokenIndexMap.Words) plus the language segments over it, and the
+/// diagnostic evidence (candidate tiers, per-word top scores, score
+/// margin) the auto-switch log prints.</summary>
+public sealed record Segmentation(
+    IReadOnlyList<string> Words,
+    IReadOnlyList<LanguageSegment> Segments,
+    IReadOnlyList<string> CoreLanguages,
+    IReadOnlyList<string> WordEvidence,
+    double Margin);
 
 /// <summary>Which silence the next SpeakAsync measures for the gap
 /// probe: none (a session start), a chain continuation (first segment
@@ -32,183 +43,138 @@ public enum SegmentGapKind
 
 public static class LanguageSegmenter
 {
-    // A segment shorter than this is "too short to switch for"
-    // (spec: a too-short segment keeps the current voice) — it folds
-    // into its neighbour instead of costing a voice switch for one
-    // word. Tunable; the value is a judgement call, not a measurement.
-    private const int MinSegmentWords = 2;
+    // Path scoring constants (tuned from labelled examples + live
+    // logs, not by ear): a core language earns a small prior per
+    // word; changing voice costs SwitchCost, entering an extra
+    // (installed-voice-only) language costs more, so an extra needs
+    // a clear run while a core language may switch on one strong
+    // word. No start cost: the core prior already prefers the
+    // default, and a start cost made an unknown first word open
+    // in the default voice instead of following its neighbours.
+    private const double CorePrior = 0.55;
+    private const double SwitchCost = 1.4;
+    private const double ExtraEntryCost = 1.2;
+    private const double StartCost = 0;
 
-    // Vietnamese diacritics — base letters + every tone-marked form,
-    // including the combined marks (circumflex/breve/horn + tone:
-    // ồ, ế, ầ...) the first version missed, so words like "ngồi"
-    // and "thế" classify as Vietnamese. The same set
-    // SystemSpeechService.DetectLanguage uses; keep the two in sync.
-    private const string VietnameseLetters =
-        "ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ";
-
-    // The most common English words (frequency order). A plain ASCII
-    // word in this list is English with confidence; one outside it
-    // (a name, slang, a rare word) is unknown, not English by default.
-    private static readonly HashSet<string> CommonEnglishWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "the", "be", "to", "of", "and", "a", "in", "that", "it", "was", "for", "on", "are", "as",
-        "with", "his", "they", "i", "at", "this", "have", "from", "or", "one", "had", "by",
-        "word", "but", "not", "what", "all", "were", "we", "when", "your", "can", "said", "there",
-        "use", "an", "each", "which", "she", "do", "how", "their", "if", "will", "up", "other",
-        "about", "out", "many", "then", "them", "these", "so", "some", "her", "would", "make",
-        "like", "him", "into", "time", "has", "look", "two", "more", "write", "go", "see", "number",
-        "no", "way", "could", "people", "my", "than", "first", "water", "been", "call", "who",
-        "oil", "its", "now", "find", "long", "down", "day", "did", "get", "come", "made", "may",
-        "part", "over", "new", "sound", "take", "only", "little", "work", "know", "place", "year",
-        "live", "me", "back", "give", "most", "very", "after", "thing", "our", "just", "name",
-        "good", "sentence", "man", "think", "say", "great", "where", "help", "through", "much",
-        "before", "line", "right", "too", "mean", "old", "any", "same", "tell", "boy", "follow",
-        "came", "want", "show", "also", "around", "form", "three", "small", "set", "put", "end",
-        "does", "another", "well", "large", "must", "big", "even", "such", "because", "turn",
-        "here", "why", "ask", "went", "men", "read", "need", "land", "different", "home", "us",
-        "move", "try", "kind", "hand", "picture", "again", "change", "off", "play", "spell",
-        "air", "away", "animal", "house", "point", "page", "letter", "mother", "answer", "found",
-        "study", "still", "learn", "should", "world", "high", "every", "near", "add", "food",
-        "between", "own", "below", "country", "plant", "last", "school", "father", "keep", "tree",
-        "never", "start", "city", "earth", "eye", "light", "thought", "head", "under", "story",
-        "saw", "left", "few", "while", "along", "might", "close", "something", "seem", "next",
-        "hard", "open", "example", "begin", "life", "always", "those", "both", "paper", "together",
-        "got", "group", "often", "run", "hello", "yes", "please", "thanks", "thank", "you", "he",
-        "is", "am", "were", "has", "had", "does", "did", "would", "could", "should", "may", "might",
-        "must", "shall", "today", "yesterday", "tomorrow", "morning", "night", "week", "month",
-        "woman", "child", "children", "friend", "friends", "book", "books", "car", "room", "door",
-        "window", "table", "chair", "money", "love", "leave", "feel", "become", "let", "talk",
-        "hear", "believe", "bring", "happen", "sit", "stand", "lose", "pay", "meet", "include",
-        "continue", "lead", "understand", "watch", "stop", "create", "speak", "spend", "grow",
-        "walk", "win", "offer", "remember", "consider", "appear", "buy", "wait", "serve", "die",
-        "send", "expect", "build", "stay", "fall", "cut", "reach", "kill", "remain", "suggest",
-        "raise", "pass", "sell", "require", "report", "decide", "pull", "break", "receive",
-        "agree", "support", "hit", "produce", "eat", "cover", "catch", "draw", "choose", "cause",
-        "provide", "things", "ways", "cat", "mat",
-    };
-
-    // Split text into language segments. A text in one language is a
-    // single segment (the whole paragraph) — identical behaviour to
-    // the pre-step-2 chain. Empty text has no segments.
-    public static Segmentation Segment(string? text, string defaultLanguage)
+    // Split text into language segments. allowedLanguages is the
+    // candidate set (hybrid: formula ∪ installed-voice languages,
+    // or the user's explicit restriction; empty = no switching).
+    // coreLanguages (source/target/system/English/fallback) get the
+    // prior bonus; the default and the paragraph-dominant language
+    // are always core.
+    public static Segmentation Segment(
+        string? text, string defaultLanguage,
+        IReadOnlyList<string>? allowedLanguages = null,
+        IReadOnlyList<string>? coreLanguages = null)
     {
         var tokens = TextTokenizer.Tokenize(text);
         var words = tokens.Select(t => t.Text).ToList();
         if (words.Count == 0)
-            return new Segmentation(words, []);
-        // First pass: confident classification per word (null =
-        // unknown / neutral — numbers, punctuation-only, ambiguous).
-        var languages = new string?[words.Count];
-        for (var i = 0; i < words.Count; i++)
-            languages[i] = ClassifyWord(words[i]);
-        // Second pass: an unknown word takes the next word's language
-        // (the voice about to speak — the segmenter sees the whole
-        // paragraph, so an unknown word at a language boundary reads
-        // in the voice coming next, e.g. "xin" in "Hello xin chào..."
-        // is Vietnamese), else the previous word's, else the default
-        // — it never switches the voice on its own.
+            return new Segmentation(words, [], [], [], 0);
+        var candidates = allowedLanguages is null
+            ? new List<string> { defaultLanguage, "en", "vi" }.Distinct().ToList()
+            : allowedLanguages.Count > 0
+                ? allowedLanguages.ToList()
+                : [defaultLanguage];
+        if (!candidates.Contains(defaultLanguage))
+            defaultLanguage = candidates[0];
+
+        var core = new HashSet<string> { defaultLanguage, "en" };
+        if (coreLanguages is not null)
+            core.UnionWith(coreLanguages.Where(candidates.Contains));
+        var dominant = LanguageDetector.DetectDominant(text, candidates);
+        if (dominant is not null)
+            core.Add(dominant);
+        core.IntersectWith(candidates);
+
+        // Per-word evidence; a word after sentence-ending
+        // punctuation (or the first) is a sentence start.
+        var evidence = new Dictionary<string, double>[words.Count];
+        var sentenceStart = true;
         for (var i = 0; i < words.Count; i++)
         {
-            if (languages[i] is not null)
-                continue;
-            languages[i] = NextResolved(languages, i)
-                ?? PreviousResolved(languages, i)
-                ?? defaultLanguage;
+            evidence[i] = LanguageDetector.ScoreWord(words[i], candidates, sentenceStart);
+            sentenceStart = words[i].TrimEnd('"', '\'', ')', ']', '}', '”')
+                .EndsWith('.') || words[i].EndsWith('!') || words[i].EndsWith('?');
         }
-        // Group consecutive same-language words into segments.
+
+        var (path, margin) = BestPath(words.Count, candidates, core, defaultLanguage, evidence);
+
         var segments = new List<LanguageSegment>();
         var start = 0;
         for (var i = 1; i <= words.Count; i++)
         {
-            if (i < words.Count && languages[i] == languages[start])
+            if (i < words.Count && path[i] == path[start])
                 continue;
             segments.Add(new LanguageSegment(
                 string.Join(" ", words.GetRange(start, i - start)),
-                languages[start]!,
-                start,
-                i - start));
+                path[start], start, i - start));
             start = i;
         }
-        return new Segmentation(words, MergeShortSegments(segments));
+
+        var wordEvidence = words.Select((word, i) =>
+        {
+            var top = evidence[i].OrderByDescending(pair => pair.Value).Take(2)
+                .Select(pair => $"{pair.Key}:{pair.Value:F1}");
+            return $"{word}[{string.Join(",", top)}->{path[i]}]";
+        }).ToList();
+        return new Segmentation(words, segments, core.ToList(), wordEvidence, margin);
     }
 
-    // A confident word: Vietnamese diacritics → vi; a common English
-    // word → en. Anything else (digits, punctuation-only, a word in
-    // neither set) is null — resolved by its neighbours, not guessed.
-    private static string? ClassifyWord(string word)
+    // Viterbi best language path + margin over the runner-up final
+    // state (small margin = ambiguous, the log shows it).
+    private static (string[] Path, double Margin) BestPath(
+        int wordCount, List<string> candidates, HashSet<string> core,
+        string defaultLanguage, Dictionary<string, double>[] evidence)
     {
-        var stripped = word.Trim().TrimStart('\'', '"', '(', '[', '{').TrimEnd('\'', '"', ')', ']', '}', '.', ',', ';', ':', '!', '?');
-        if (stripped.Length == 0)
-            return null;
-        foreach (var c in stripped)
+        var states = candidates.Count;
+        var score = new double[states];
+        var back = new int[wordCount, states];
+        for (var s = 0; s < states; s++)
         {
-            if (VietnameseLetters.Contains(c))
-                return "vi";
+            score[s] = WordScore(0, candidates[s])
+                - (candidates[s] == defaultLanguage ? 0 : StartCost);
         }
-        if (stripped.All(char.IsDigit))
-            return null;
-        if (CommonEnglishWords.Contains(stripped))
-            return "en";
-        return null;
-    }
-
-    // The nearest resolved language before index i (null when none).
-    private static string? PreviousResolved(string?[] languages, int i)
-    {
-        for (var j = i - 1; j >= 0; j--)
+        for (var i = 1; i < wordCount; i++)
         {
-            if (languages[j] is not null)
-                return languages[j];
-        }
-        return null;
-    }
-
-    // The nearest resolved language after index i (null when none).
-    private static string? NextResolved(string?[] languages, int i)
-    {
-        for (var j = i + 1; j < languages.Length; j++)
-        {
-            if (languages[j] is not null)
-                return languages[j];
-        }
-        return null;
-    }
-
-    // Fold too-short segments into a neighbour: a single-word segment
-    // costs a full voice switch (synthesis + player restart) for one
-    // word, so it keeps the neighbouring voice instead. A short
-    // segment folds into the previous one, or into the next one when
-    // it is first; a lone short segment (the whole text is one word)
-    // stays as-is — there is nothing to fold into.
-    private static IReadOnlyList<LanguageSegment> MergeShortSegments(List<LanguageSegment> segments)
-    {
-        var merged = new List<LanguageSegment>();
-        foreach (var segment in segments)
-        {
-            if (segment.WordCount >= MinSegmentWords || merged.Count == 0)
+            var next = new double[states];
+            for (var s = 0; s < states; s++)
             {
-                merged.Add(segment);
-                continue;
+                var best = double.NegativeInfinity;
+                var bestFrom = s;
+                for (var from = 0; from < states; from++)
+                {
+                    var value = score[from];
+                    if (from != s)
+                    {
+                        value -= SwitchCost;
+                        if (!core.Contains(candidates[s]))
+                            value -= ExtraEntryCost;
+                    }
+                    if (value > best)
+                    {
+                        best = value;
+                        bestFrom = from;
+                    }
+                }
+                next[s] = best + WordScore(i, candidates[s]);
+                back[i, s] = bestFrom;
             }
-            var previous = merged[^1];
-            merged[^1] = previous with
-            {
-                Text = previous.Text + " " + segment.Text,
-                WordCount = previous.WordCount + segment.WordCount,
-            };
+            score = next;
         }
-        if (merged.Count > 1 && merged[0].WordCount < MinSegmentWords)
+        var ranked = score.Select((value, s) => (value, s))
+            .OrderByDescending(pair => pair.value).ToList();
+        var margin = ranked.Count > 1 ? ranked[0].value - ranked[1].value : ranked[0].value;
+        var path = new string[wordCount];
+        var state = ranked[0].s;
+        for (var i = wordCount - 1; i >= 0; i--)
         {
-            var first = merged[0];
-            var next = merged[1];
-            merged[1] = next with
-            {
-                Text = first.Text + " " + next.Text,
-                StartWordIndex = first.StartWordIndex,
-                WordCount = first.WordCount + next.WordCount,
-            };
-            merged.RemoveAt(0);
+            path[i] = candidates[state];
+            state = back[i, state];
         }
-        return merged;
+        return (path, margin);
+
+        double WordScore(int i, string lang) =>
+            evidence[i].GetValueOrDefault(lang) + (core.Contains(lang) ? CorePrior : 0);
     }
 }

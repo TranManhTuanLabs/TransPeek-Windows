@@ -65,25 +65,92 @@ public sealed class LanguageSegmenterTests
     [Fact]
     public void ShortSegment_MergesIntoPrevious()
     {
-        // "mat" alone is one English word at the end: too short to
-        // switch for, so it keeps the Vietnamese voice before it.
+        // Sequence-scored trial: "mat" is a real English content
+        // word, so it switches even alone at the end (no blanket
+        // minimum segment); only weak shared words inherit.
         var result = LanguageSegmenter.Segment("The cat ngồi trên mat", "en");
-        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(3, result.Segments.Count);
         Assert.Equal("en", result.Segments[0].Language);
         Assert.Equal("The cat", result.Segments[0].Text);
         Assert.Equal("vi", result.Segments[1].Language);
-        Assert.Equal("ngồi trên mat", result.Segments[1].Text);
+        Assert.Equal("ngồi trên", result.Segments[1].Text);
+        Assert.Equal("en", result.Segments[2].Language);
     }
 
     [Fact]
-    public void ShortFirstSegment_MergesIntoNext()
+    public void StrongFirstWord_Switches()
     {
-        // A single English word first: it folds into the Vietnamese
-        // run after it instead of opening with a one-word switch.
-        var result = LanguageSegmenter.Segment("Hello xin chào các bạn.", "en");
-        Assert.Single(result.Segments);
-        Assert.Equal("vi", result.Segments[0].Language);
-        Assert.Equal("Hello xin chào các bạn.", result.Segments[0].Text);
+        // Sequence-scored trial (2026-12-12): no blanket minimum
+        // segment — one strong English word switches on its own.
+        var result = LanguageSegmenter.Segment("Hello xin chào các bạn.", "en",
+            ["en", "vi"]);
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal("en", result.Segments[0].Language);
+        Assert.Equal("vi", result.Segments[1].Language);
+    }
+
+    [Fact]
+    public void OpenSettingsInApp_IsOneEnglishRun()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Bạn hãy open settings in app rồi chọn nhé.", "vi", ["en", "vi"]);
+        Assert.Contains(result.Segments,
+            s => s.Language == "en" && s.Text == "open settings in app");
+    }
+
+    [Fact]
+    public void DieCasting_EnglishButLoneDieInherits()
+    {
+        var run = LanguageSegmenter.Segment(
+            "Quy trình die casting rất phổ biến.", "vi", ["en", "vi", "de", "nl"]);
+        Assert.Contains(run.Segments, s => s.Language == "en");
+        var lone = LanguageSegmenter.Segment(
+            "Cái die này dùng để dập khuôn nhé.", "vi", ["en", "vi", "de", "nl"]);
+        Assert.DoesNotContain(lone.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void HayTra_FollowVietnameseContext()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Bài này hay lắm, tra từ điển đi bạn.", "vi", ["en", "vi", "es"]);
+        Assert.DoesNotContain(result.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void MatchAtSentenceStart_FollowsNeighbours()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Match này hay lắm các bạn ơi.", "vi", ["en", "vi"]);
+        Assert.DoesNotContain(result.Segments, s => s.Language != "vi");
+    }
+
+    [Fact]
+    public void HonestlyAtSentenceStart_SwitchesToEnglish()
+    {
+        // Company log #405: lone "Honestly," between Vietnamese
+        // sentences was skipped — its capital discount (2.7) lost
+        // to the switch in/out cost (2.8).
+        var result = LanguageSegmenter.Segment(
+            "Câu này khó. Honestly, mình vẫn chưa hiểu rõ.", "vi",
+            ["en", "vi"]);
+        Assert.Contains(result.Segments,
+            s => s.Language == "en" && s.Text == "Honestly,");
+    }
+
+    [Fact]
+    public void ExtraLanguage_NeedsClearRun()
+    {
+        // French is extra (installed voice only): a clear run
+        // switches, one shared short word does not.
+        var run = LanguageSegmenter.Segment(
+            "Xin chào bonjour merci beaucoup các bạn.", "vi",
+            ["en", "vi", "fr"], ["en", "vi"]);
+        Assert.Contains(run.Segments, s => s.Language == "fr");
+        var lone = LanguageSegmenter.Segment(
+            "Cái le này là gì vậy bạn.", "vi",
+            ["en", "vi", "fr"], ["en", "vi"]);
+        Assert.DoesNotContain(lone.Segments, s => s.Language == "fr");
     }
 
     [Fact]
@@ -122,6 +189,110 @@ public sealed class LanguageSegmenterTests
             covered += segment.WordCount;
         }
         Assert.Equal(result.Words.Count, covered);
+    }
+
+    [Fact]
+    public void ShortEnglishWordInsideVietnamese_StaysVietnamese()
+    {
+        // "in" is a common English word but also Vietnamese (print):
+        // alone inside Vietnamese it must not switch the voice
+        // (short-word rule, mac parity).
+        var result = LanguageSegmenter.Segment("Máy in mới rất nhanh.", "vi");
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void ShortEnglishRun_SwitchesToEnglish()
+    {
+        // Two short English words in a row are real English.
+        var result = LanguageSegmenter.Segment("Xin chào các bạn the cat đang ngủ.", "vi");
+        Assert.Equal(3, result.Segments.Count);
+        Assert.Equal("vi", result.Segments[0].Language);
+        Assert.Equal("en", result.Segments[1].Language);
+        Assert.Equal("the cat", result.Segments[1].Text);
+        Assert.Equal("vi", result.Segments[2].Language);
+    }
+
+    [Fact]
+    public void AllowedLanguages_ConstrainSwitching()
+    {
+        // Vietnamese not chosen: Vietnamese words never switch the
+        // voice away from English.
+        var result = LanguageSegmenter.Segment(
+            "Hello world xin chào các bạn.", "en", ["en"]);
+        Assert.Single(result.Segments);
+        Assert.Equal("en", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void AllowedLanguages_Empty_MeansNoSwitching()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Hello world xin chào các bạn.", "vi", []);
+        Assert.Single(result.Segments);
+        Assert.Equal("vi", result.Segments[0].Language);
+    }
+
+    [Fact]
+    public void FrenchAndEnglish_SwitchByCommonWords()
+    {
+        // Hybrid detector: a French user (candidates fr+en) gets
+        // switching without any Vietnamese hardcoding.
+        var result = LanguageSegmenter.Segment(
+            "Bonjour tout le monde hello my friend merci beaucoup.", "fr", ["fr", "en"]);
+        Assert.Contains(result.Segments, s => s.Language == "fr");
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void JapaneseScript_SwitchesFromEnglish()
+    {
+        // Script evidence: kana/kanji words are Japanese.
+        var result = LanguageSegmenter.Segment(
+            "Hello my friend こんにちは 世界 thank you very much.", "en", ["en", "ja"]);
+        Assert.Contains(result.Segments, s => s.Language == "ja");
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void RussianScript_SwitchesFromEnglish()
+    {
+        var result = LanguageSegmenter.Segment(
+            "Hello my friend привет мир thank you very much.", "en", ["en", "ru"]);
+        Assert.Contains(result.Segments, s => s.Language == "ru");
+    }
+
+    [Fact]
+    public void SharedWordsInEnglishRun_StillSwitch()
+    {
+        // With many candidate languages (installed voices), shared
+        // words like "in" must not make English invisible: in a run
+        // they count as weak English and resolve.
+        var result = LanguageSegmenter.Segment(
+            "Xin chào các bạn in the house and the water đang chảy.", "vi",
+            ["vi", "en", "de", "fr", "nl"]);
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void UnknownAsciiRun_SwitchesToEnglish()
+    {
+        // Company log #394: English words outside the common list
+        // ("stay focused and trust the process") were read with the
+        // Vietnamese voice. An unknown ASCII run is weak English.
+        var result = LanguageSegmenter.Segment(
+            "Hôm nay mình họp stay focused and trust the process nhé.", "vi",
+            ["en", "vi"]);
+        Assert.Contains(result.Segments, s => s.Language == "en");
+    }
+
+    [Fact]
+    public void DetectDominant_PicksStrongWordMajority()
+    {
+        Assert.Equal("fr", LanguageDetector.DetectDominant(
+            "Bonjour tout le monde merci beaucoup.", ["fr", "en"]));
+        Assert.Null(LanguageDetector.DetectDominant("12345 !!!", ["fr", "en"]));
     }
 
     [Fact]
