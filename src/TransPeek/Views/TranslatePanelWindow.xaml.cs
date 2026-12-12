@@ -1917,6 +1917,12 @@ public sealed partial class TranslatePanelWindow : Window, ITranslatePanel
     {
         _pinned = pinned;
         PinButton.IsChecked = pinned;
+        // Pin icon like mac (Manh 2026-12-12): pinned = accent
+        // fill, unpinned = accent outline only. Set explicitly
+        // every time — ClearValue lost the fill after the first click.
+        PinIconPath.Fill = pinned
+            ? (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
         ToolTipService.SetToolTip(PinButton, pinned
             ? "Unpin panel"
             : "Pin panel (keep it visible)");
