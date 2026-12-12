@@ -330,11 +330,11 @@ public sealed class AppSettings
     public string HighlightParagraphHex { get; set; } = "#FFC2D1";
     public string HighlightBlockHex { get; set; } = "#BFF2B3";
     public bool HighlightUnderlineShown { get; set; } = true;
-    public bool HighlightLineShown { get; set; } = true;
+    public bool HighlightLineShown { get; set; } = false;
     public bool HighlightWordShown { get; set; } = true;
-    public bool HighlightSentenceShown { get; set; } = true;
-    public bool HighlightParagraphShown { get; set; } = true;
-    public bool HighlightBlockShown { get; set; } = true;
+    public bool HighlightSentenceShown { get; set; } = false;
+    public bool HighlightParagraphShown { get; set; } = false;
+    public bool HighlightBlockShown { get; set; } = false;
     /// <summary>Which unit the vertical bar follows: "Sentence"
     /// (default), "Paragraph" (its cluster) or "Block".</summary>
     public string HighlightLineFollows { get; set; } = "Sentence";

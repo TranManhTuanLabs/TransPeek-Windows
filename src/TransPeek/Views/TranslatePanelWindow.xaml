@@ -526,14 +526,13 @@
                           Margin="10,0,0,0" Padding="6,2"
                           ToolTipService.ToolTip="Pin panel (keep it visible)"
                           Click="OnPinToggled">
-                <!-- Pin tilted LEFT like mac, vector Path drawn at
-                     its final angle (Manh 2026-12-12): the old E718
-                     glyph rotated -75° blurred because RenderTransform
-                     resamples the rasterized glyph. Shape: Phosphor
-                     Icons push-pin-fill (MIT), mirrored to lean left. -->
-                <Path x:Name="PinIconPath" Width="14" Height="14" Stretch="Uniform"
-                      Fill="Transparent" Stroke="{ThemeResource AccentFillColorDefaultBrush}" StrokeThickness="1.4"
-                      Data="M 6.12,11.75 L 8.82,14.45 C 8.63,15.41 8.75,17.10 10.68,19.46 A 1.10,1.53 45 0 0 11.71,20.13 L 11.79,20.15 A 1.09,1.51 45 0 0 12.64,19.92 L 15.90,16.66 L 20.25,21.01 A 0.55,0.77 45 0 0 21.16,21.16 A 0.55,0.76 45 0 0 21.01,20.25 L 16.66,15.90 L 19.93,12.63 A 1.07,1.49 45 0 0 19.52,10.70 C 17.19,8.71 15.29,8.72 14.47,8.84 L 8.97,3.34 A 1.09,1.51 45 0 0 7.14,3.05 L 3.05,7.14 A 1.07,1.49 45 0 0 3.34,8.97 Z" />
+                <!-- Pin tilted LEFT like mac: glyph leans 30° right at
+                     0°, so -75° leans 45° left. -->
+                <FontIcon Glyph="&#xE718;" FontSize="12" RenderTransformOrigin="0.5,0.5">
+                    <FontIcon.RenderTransform>
+                        <RotateTransform Angle="-75" />
+                    </FontIcon.RenderTransform>
+                </FontIcon>
             </ToggleButton>
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Button x:Name="TabPrevButton" MinWidth="0" MinHeight="0" Padding="4,2" Background="Transparent" BorderThickness="0"
