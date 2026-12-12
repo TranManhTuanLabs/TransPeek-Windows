@@ -298,8 +298,12 @@ public sealed class OnPageHighlightSession
     private const double BaseWpmAtSpeechRate1 = 175;
 
     // The timer's pace at the current speech rate.
+    // Sublinear rate scaling: the voice does not speed up linearly,
+    // so at 2.5x a linear 438 wpm ran ahead and waited at segment
+    // ends (log #405); rate^0.8 gives ~364 at 2.5x, ~202 at 1.2x.
     private static int SpeechWpm()
-        => (int)Math.Round(BaseWpmAtSpeechRate1 * Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0));
+        => (int)Math.Round(BaseWpmAtSpeechRate1
+            * Math.Pow(Math.Clamp(App.Settings.SpeechRate, 0.5, 4.0), 0.8));
 
     // Re-read the speech rate into the timer interval. Called at
     // Start, at every segment boundary, and on every tick, so a
